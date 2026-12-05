@@ -158,16 +158,20 @@ func TestBatchMembershipAction(t *testing.T) {
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			_, hasAdd := body["add"]
 			assert.True(t, hasAdd, "expected an \"add\" action key")
-			testhelpers.RespondJSON(w, http.StatusOK, &groups.Group{ID: "grp-1"})
+			testhelpers.RespondJSON(w, http.StatusOK, map[string]interface{}{
+				"add": []map[string]string{{"group_id": "grp-1", "identity_id": "id-1", "role": "member", "status": "active"}},
+			})
 		})
 		client, err := groups.NewClient(context.Background(), groupsTestConfig(server.URL))
 		require.NoError(t, err)
 		defer client.Close()
 
-		_, err = client.BatchMembershipAction(context.Background(), "grp-1", &groups.BatchMembershipActions{
+		res, err := client.BatchMembershipAction(context.Background(), "grp-1", &groups.BatchMembershipActions{
 			Add: []groups.MemberWithRole{{IdentityID: "id-1", Role: groups.RoleMember}},
 		})
 		require.NoError(t, err)
+		require.Len(t, res.Add, 1)
+		assert.Equal(t, "id-1", res.Add[0].IdentityID)
 	})
 }
 
@@ -181,14 +185,18 @@ func TestSetSubscriptionAdminVerified(t *testing.T) {
 			v, present := body["subscription_admin_verified_id"]
 			assert.True(t, present)
 			assert.Nil(t, v)
-			w.WriteHeader(http.StatusOK)
+			testhelpers.RespondJSON(w, http.StatusOK, map[string]interface{}{
+				"group_id": "grp-1", "subscription_admin_verified_id": nil,
+			})
 		})
 		client, err := groups.NewClient(context.Background(), groupsTestConfig(server.URL))
 		require.NoError(t, err)
 		defer client.Close()
 
-		err = client.SetSubscriptionAdminVerified(context.Background(), "grp-1", nil)
-		assert.NoError(t, err)
+		res, err := client.SetSubscriptionAdminVerified(context.Background(), "grp-1", nil)
+		require.NoError(t, err)
+		assert.Equal(t, "grp-1", res.GroupID)
+		assert.Nil(t, res.SubscriptionAdminVerifiedID)
 	})
 }
 

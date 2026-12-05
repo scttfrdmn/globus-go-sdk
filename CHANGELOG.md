@@ -37,6 +37,49 @@ also gains `IdentityProvider`, `IdentityProviderDisplayName` and
 Python globus-cli's `whoami --linked-identities` reads, and unlike
 introspection it works for native clients. Additive. Closes #86.
 
+### Changed — SetSubscriptionAdminVerified and SetGroupPolicies return the response; `Endpoint.EntityType` and owner/HA/non-functional fields (v4 module)
+
+`groups.Client.SetSubscriptionAdminVerified` and `SetGroupPolicies` discarded
+the response document, so callers could not print what the service returned.
+**Breaking** within the v4 line: `SetSubscriptionAdminVerified` now returns
+`(*SubscriptionAdminVerified, error)` (`group_id`,
+`subscription_admin_verified_id`, nil when cleared) and `SetGroupPolicies`
+returns `(*GroupPolicies, error)`, both instead of `error`; callers that only
+need the error can discard the first value. `transfer.Endpoint` gains
+`EntityType` (`entity_type`, e.g. `GCSv5_endpoint`, `GCP_mapped_collection`),
+`OwnerID` (`owner_id`), `HighAssurance` (`high_assurance`) and `NonFunctional`
+(`non_functional`), so callers no longer have to infer them (additive).
+Closes #90.
+
+### Fixed — GetGroupBySubscriptionID returns the subscription lookup; Group gains session, terms and subscription fields (v4 module)
+
+`groups.Client.GetGroupBySubscriptionID` (`GET /subscription_info/{id}`)
+decoded `{group_id, subscription_id, subscription_info}` as a `Group`, so
+`Group.ID` was always empty and the subscription data was lost. **Breaking**
+within the v4 line: it now returns `(*GroupSubscriptionInfo, error)` instead of
+`(*Group, error)`, matching Python's `get_group_by_subscription_id`.
+`GroupSubscriptionInfo` has `GroupID`, `SubscriptionID` and `SubscriptionInfo`;
+pass `GroupID` to `GetGroup` for the group itself. New `SubscriptionInfo`
+(`name`, `subscriber_name`, `is_high_assurance`, `is_baa`, `connectors`) and
+`SubscriptionConnector` (`is_ha`, `is_baa`) types. `Group` gains
+`EnforceSession`, `SessionLimit`, `SessionTimeouts`, `TermsAndConditions` and
+`SubscriptionInfo` (nil when null), which `globus group show` and
+`get-by-subscription` display (additive). Closes #89.
+
+### Fixed — BatchMembershipAction returns per-action results and errors (v4 module)
+
+`groups.Client.BatchMembershipAction` decoded the `POST /groups/{id}` response
+as a `Group`, dropping the per-action membership lists and the `errors` map.
+Groups reports a rejected action as HTTP 200 with an empty list and
+`errors[action]`, so callers could not tell success from failure. **Breaking**
+within the v4 line: it now returns `(*BatchMembershipResult, error)` instead of
+`(*Group, error)`; the `Group` was never populated. `BatchMembershipResult` has
+one `[]Member` per action (`Accept`, `Add`, ..., `RequestJoin`; also via
+`Results("add")`) and `Errors map[string][]MembershipActionError`
+(`code`/`detail`/`identity_id`). `Err()` returns a `*BatchMembershipError` when
+any action reported errors; a batch can partly succeed. `Member` gains
+`GroupID` (`group_id`). Closes #88.
+
 ### Added — `Group.GroupType` and `Group.SubscriptionID` (v4 module)
 
 `groups.Group` now decodes `group_type` ("regular"/"plus") and

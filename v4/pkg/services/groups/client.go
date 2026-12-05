@@ -96,17 +96,18 @@ func (c *Client) GetMyGroupsWithOptions(ctx context.Context, opts *GetMyGroupsOp
 	return out, nil
 }
 
-// GetGroupBySubscriptionID looks up the group associated with a subscription
-// (GET /subscription_info/{subscription_id}).
-func (c *Client) GetGroupBySubscriptionID(ctx context.Context, subscriptionID string) (*Group, error) {
+// GetGroupBySubscriptionID finds the group that provides a subscription
+// (GET /subscription_info/{subscription_id}). The response carries the
+// group's ID, not the group document: pass GroupID to GetGroup to fetch it.
+func (c *Client) GetGroupBySubscriptionID(ctx context.Context, subscriptionID string) (*GroupSubscriptionInfo, error) {
 	if subscriptionID == "" {
 		return nil, &core.ValidationError{Field: "subscriptionID", Message: "subscription ID is required"}
 	}
-	var group Group
-	if err := c.baseClient.DoRequest(ctx, http.MethodGet, fmt.Sprintf("/subscription_info/%s", subscriptionID), nil, nil, &group); err != nil {
+	var info GroupSubscriptionInfo
+	if err := c.baseClient.DoRequest(ctx, http.MethodGet, fmt.Sprintf("/subscription_info/%s", subscriptionID), nil, nil, &info); err != nil {
 		return nil, err
 	}
-	return &group, nil
+	return &info, nil
 }
 
 // CreateGroup creates a new group (POST /groups).
@@ -156,7 +157,12 @@ func (c *Client) DeleteGroup(ctx context.Context, groupID string) error {
 // (POST /groups/{id}). This is the sole membership-mutation endpoint: add,
 // invite, accept, approve, change_role, decline, join, leave, reject, remove, and
 // request_join are all expressed here.
-func (c *Client) BatchMembershipAction(ctx context.Context, groupID string, actions *BatchMembershipActions) (*Group, error) {
+//
+// The result holds each action's membership records and the per-identity
+// errors Groups reported. A rejected action still comes back as HTTP 200, so a
+// nil error only means the request was accepted: call result.Err() (or inspect
+// result.Errors) to find actions that failed.
+func (c *Client) BatchMembershipAction(ctx context.Context, groupID string, actions *BatchMembershipActions) (*BatchMembershipResult, error) {
 	if groupID == "" {
 		return nil, &core.ValidationError{Field: "groupID", Message: "group ID is required"}
 	}
@@ -164,7 +170,7 @@ func (c *Client) BatchMembershipAction(ctx context.Context, groupID string, acti
 		return nil, &core.ValidationError{Field: "actions", Message: "actions are required"}
 	}
 
-	var result Group
+	var result BatchMembershipResult
 	if err := c.baseClient.DoRequest(ctx, http.MethodPost, fmt.Sprintf("/groups/%s", groupID), nil, actions, &result); err != nil {
 		return nil, err
 	}
@@ -185,26 +191,35 @@ func (c *Client) GetGroupPolicies(ctx context.Context, groupID string) (*GroupPo
 }
 
 // SetGroupPolicies replaces the policy settings for a group
-// (PUT /groups/{id}/policies).
-func (c *Client) SetGroupPolicies(ctx context.Context, groupID string, policies *GroupPolicies) error {
+// (PUT /groups/{id}/policies) and returns the policies the service stored.
+func (c *Client) SetGroupPolicies(ctx context.Context, groupID string, policies *GroupPolicies) (*GroupPolicies, error) {
 	if groupID == "" {
-		return &core.ValidationError{Field: "groupID", Message: "group ID is required"}
+		return nil, &core.ValidationError{Field: "groupID", Message: "group ID is required"}
 	}
 	if policies == nil {
-		return &core.ValidationError{Field: "policies", Message: "policies are required"}
+		return nil, &core.ValidationError{Field: "policies", Message: "policies are required"}
 	}
-	return c.baseClient.DoRequest(ctx, http.MethodPut, fmt.Sprintf("/groups/%s/policies", groupID), nil, policies, nil)
+	var result GroupPolicies
+	if err := c.baseClient.DoRequest(ctx, http.MethodPut, fmt.Sprintf("/groups/%s/policies", groupID), nil, policies, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // SetSubscriptionAdminVerified sets (or clears) the subscription that
 // admin-verifies a group (PUT /groups/{id}/subscription_admin_verified). Pass a
-// nil subscriptionID to disassociate (sends a JSON null).
-func (c *Client) SetSubscriptionAdminVerified(ctx context.Context, groupID string, subscriptionID *string) error {
+// nil subscriptionID to disassociate (sends a JSON null). It returns the
+// service's response: the group ID and its admin-verified subscription ID.
+func (c *Client) SetSubscriptionAdminVerified(ctx context.Context, groupID string, subscriptionID *string) (*SubscriptionAdminVerified, error) {
 	if groupID == "" {
-		return &core.ValidationError{Field: "groupID", Message: "group ID is required"}
+		return nil, &core.ValidationError{Field: "groupID", Message: "group ID is required"}
 	}
 	body := map[string]interface{}{"subscription_admin_verified_id": subscriptionID}
-	return c.baseClient.DoRequest(ctx, http.MethodPut, fmt.Sprintf("/groups/%s/subscription_admin_verified", groupID), nil, body, nil)
+	var result SubscriptionAdminVerified
+	if err := c.baseClient.DoRequest(ctx, http.MethodPut, fmt.Sprintf("/groups/%s/subscription_admin_verified", groupID), nil, body, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // GetIdentityPreferences retrieves the caller's Groups preferences
