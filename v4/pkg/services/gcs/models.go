@@ -11,6 +11,14 @@ import (
 // GCSResponse is the generic Globus Connect Server "result#1.0.0" envelope. Every
 // GCS Manager response is wrapped in this shape; single-object GETs return a
 // one-element Data array, lists return the whole array.
+//
+// The ...WithResponse methods and the methods that have no single object to
+// unpack (SetEndpointSubscriptionID, UpdateStorageGateway) return it, so callers
+// can show what the Python CLI shows: Code is the result code ("success",
+// "permission_denied", ...), Message the human-readable outcome (e.g. "Deleted
+// User Credential <id>"), HTTPResponseCode the HTTP status GCS reports for the
+// request, and DataType the envelope's own DATA_TYPE. Detail is usually a JSON
+// string ("success", "created") but is kept raw since GCS does not fix its type.
 type GCSResponse struct {
 	DataType         string            `json:"DATA_TYPE"`
 	Code             string            `json:"code"`
@@ -22,9 +30,9 @@ type GCSResponse struct {
 	Marker           string            `json:"marker,omitempty"`
 }
 
-// unpack finds the first Data element whose DATA_TYPE name (the part before '#')
-// matches want, and unmarshals it into target.
-func (r *GCSResponse) unpack(want string, target interface{}) error {
+// find returns the first Data element whose DATA_TYPE name (the part before
+// '#') matches want.
+func (r *GCSResponse) find(want string) (json.RawMessage, bool) {
 	for _, raw := range r.Data {
 		var probe struct {
 			DataType string `json:"DATA_TYPE"`
@@ -33,9 +41,25 @@ func (r *GCSResponse) unpack(want string, target interface{}) error {
 			continue
 		}
 		if datatypeName(probe.DataType) == want {
-			return json.Unmarshal(raw, target)
+			return raw, true
 		}
 	}
+	return nil, false
+}
+
+// unpack finds the first Data element whose DATA_TYPE name matches want, and
+// unmarshals it into target.
+func (r *GCSResponse) unpack(want string, target interface{}) error {
+	raw, ok := r.find(want)
+	if !ok {
+		return errNotFound(want)
+	}
+	return json.Unmarshal(raw, target)
+}
+
+// errNotFound is the error the single-object methods return when the envelope
+// holds no object of the expected DATA_TYPE.
+func errNotFound(want string) error {
 	return fmt.Errorf("gcs: no %q object found in response data", want)
 }
 
@@ -51,6 +75,12 @@ func datatypeName(dt string) string {
 // ---- Collection ----
 
 // Collection represents a Globus Connect Server collection.
+//
+// Booleans are *bool so that false and absent (or null) can be told apart: GCS
+// omits fields that do not apply, e.g. allow_guest_collections on a guest
+// collection. Private policy fields such as sharing_restrict_paths and
+// sharing_users_allow/deny are returned only to endpoint administrators who
+// request the private_policies include (GetCollectionOptions.QueryParams).
 type Collection struct {
 	ID                        string          `json:"id"`
 	DataType                  string          `json:"DATA_TYPE"`
@@ -58,8 +88,9 @@ type Collection struct {
 	DisplayName               string          `json:"display_name"`
 	Description               string          `json:"description,omitempty"`
 	IdentityID                string          `json:"identity_id,omitempty"`
-	PubliclyVisible           bool            `json:"public,omitempty"`
-	AllowGuests               bool            `json:"allow_guest_collections,omitempty"`
+	PubliclyVisible           *bool           `json:"public,omitempty"`
+	AllowGuests               *bool           `json:"allow_guest_collections,omitempty"`
+	DisableAnonymousWrites    *bool           `json:"disable_anonymous_writes,omitempty"`
 	MappedCollectionID        string          `json:"mapped_collection_id,omitempty"`
 	StorageGatewayID          string          `json:"storage_gateway_id,omitempty"`
 	UserCredentialID          string          `json:"user_credential_id,omitempty"`
@@ -71,18 +102,23 @@ type Collection struct {
 	ManagerURL                string          `json:"manager_url,omitempty"`
 	HTTPSURL                  string          `json:"https_url,omitempty"`
 	TLSFTPURL                 string          `json:"tlsftp_url,omitempty"`
-	HighAssurance             bool            `json:"high_assurance,omitempty"`
-	ForceEncryption           bool            `json:"force_encryption,omitempty"`
-	DisableVerify             bool            `json:"disable_verify,omitempty"`
+	HighAssurance             *bool           `json:"high_assurance,omitempty"`
+	RequireMFA                *bool           `json:"require_mfa,omitempty"`
+	ForceEncryption           *bool           `json:"force_encryption,omitempty"`
+	DisableVerify             *bool           `json:"disable_verify,omitempty"`
 	Organization              string          `json:"organization,omitempty"`
 	Department                string          `json:"department,omitempty"`
 	Keywords                  []string        `json:"keywords,omitempty"`
 	ContactEmail              string          `json:"contact_email,omitempty"`
 	ContactInfo               string          `json:"contact_info,omitempty"`
 	InfoLink                  string          `json:"info_link,omitempty"`
+	UserMessage               string          `json:"user_message,omitempty"`
+	UserMessageLink           string          `json:"user_message_link,omitempty"`
 	AuthenticationTimeoutMins int             `json:"authentication_timeout_mins,omitempty"`
 	Policies                  json.RawMessage `json:"policies,omitempty"`
 	SharingRestrictPaths      json.RawMessage `json:"sharing_restrict_paths,omitempty"`
+	SharingUsersAllow         []string        `json:"sharing_users_allow,omitempty"`
+	SharingUsersDeny          []string        `json:"sharing_users_deny,omitempty"`
 }
 
 // CollectionListResponse is the marker-paginated list of collections.
@@ -119,18 +155,33 @@ type GCSInfo struct {
 }
 
 // Endpoint is the GET/PATCH /endpoint document.
+//
+// Booleans and integers are pointers so that false and 0 can be told apart
+// from absent or null. A null gridftp_control_channel_port means the default
+// (the control channel goes through port 443 with ALPN). SubscriptionID and
+// EarliestLastAccess are empty when null.
 type Endpoint struct {
-	DataType       string   `json:"DATA_TYPE"`
-	ID             string   `json:"id"`
-	DisplayName    string   `json:"display_name,omitempty"`
-	GCSManagerURL  string   `json:"gcs_manager_url,omitempty"`
-	Organization   string   `json:"organization,omitempty"`
-	Description    string   `json:"description,omitempty"`
-	ContactEmail   string   `json:"contact_email,omitempty"`
-	NetworkUse     string   `json:"network_use,omitempty"`
-	Public         bool     `json:"public,omitempty"`
-	Keywords       []string `json:"keywords,omitempty"`
-	SubscriptionID string   `json:"subscription_id,omitempty"`
+	DataType                  string   `json:"DATA_TYPE"`
+	ID                        string   `json:"id"`
+	DisplayName               string   `json:"display_name,omitempty"`
+	GCSManagerURL             string   `json:"gcs_manager_url,omitempty"`
+	Organization              string   `json:"organization,omitempty"`
+	Department                string   `json:"department,omitempty"`
+	Description               string   `json:"description,omitempty"`
+	ContactEmail              string   `json:"contact_email,omitempty"`
+	ContactInfo               string   `json:"contact_info,omitempty"`
+	InfoLink                  string   `json:"info_link,omitempty"`
+	NetworkUse                string   `json:"network_use,omitempty"`
+	MaxConcurrency            *int     `json:"max_concurrency,omitempty"`
+	PreferredConcurrency      *int     `json:"preferred_concurrency,omitempty"`
+	MaxParallelism            *int     `json:"max_parallelism,omitempty"`
+	PreferredParallelism      *int     `json:"preferred_parallelism,omitempty"`
+	AllowUDT                  *bool    `json:"allow_udt,omitempty"`
+	Public                    *bool    `json:"public,omitempty"`
+	GridFTPControlChannelPort *int     `json:"gridftp_control_channel_port,omitempty"`
+	Keywords                  []string `json:"keywords,omitempty"`
+	SubscriptionID            string   `json:"subscription_id,omitempty"`
+	EarliestLastAccess        string   `json:"earliest_last_access,omitempty"`
 }
 
 // UpdateEndpointOptions carries the comma-joined include param for UpdateEndpoint.
@@ -140,14 +191,15 @@ type UpdateEndpointOptions struct {
 
 // ---- Storage gateway ----
 
-// StorageGateway is a storage gateway document.
+// StorageGateway is a storage gateway document. Booleans are *bool so that
+// false can be told apart from absent.
 type StorageGateway struct {
 	DataType                  string          `json:"DATA_TYPE"`
 	ID                        string          `json:"id"`
 	DisplayName               string          `json:"display_name"`
 	ConnectorID               string          `json:"connector_id"`
-	HighAssurance             bool            `json:"high_assurance,omitempty"`
-	RequireMFA                bool            `json:"require_mfa,omitempty"`
+	HighAssurance             *bool           `json:"high_assurance,omitempty"`
+	RequireMFA                *bool           `json:"require_mfa,omitempty"`
 	AllowedDomains            []string        `json:"allowed_domains,omitempty"`
 	AuthenticationTimeoutMins int             `json:"authentication_timeout_mins,omitempty"`
 	Policies                  json.RawMessage `json:"policies,omitempty"`
@@ -204,7 +256,8 @@ type RoleListOptions struct {
 
 // ---- User credential ----
 
-// UserCredential is a user credential document.
+// UserCredential is a user credential document. Booleans are *bool so that
+// false can be told apart from absent.
 type UserCredential struct {
 	DataType         string          `json:"DATA_TYPE"`
 	ID               string          `json:"id"`
@@ -213,8 +266,8 @@ type UserCredential struct {
 	StorageGatewayID string          `json:"storage_gateway_id"`
 	Username         string          `json:"username"`
 	DisplayName      string          `json:"display_name,omitempty"`
-	Invalid          bool            `json:"invalid,omitempty"`
-	Provisioned      bool            `json:"provisioned,omitempty"`
+	Invalid          *bool           `json:"invalid,omitempty"`
+	Provisioned      *bool           `json:"provisioned,omitempty"`
 	Policies         json.RawMessage `json:"policies,omitempty"`
 }
 
