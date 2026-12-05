@@ -96,17 +96,18 @@ func (c *Client) GetMyGroupsWithOptions(ctx context.Context, opts *GetMyGroupsOp
 	return out, nil
 }
 
-// GetGroupBySubscriptionID looks up the group associated with a subscription
-// (GET /subscription_info/{subscription_id}).
-func (c *Client) GetGroupBySubscriptionID(ctx context.Context, subscriptionID string) (*Group, error) {
+// GetGroupBySubscriptionID finds the group that provides a subscription
+// (GET /subscription_info/{subscription_id}). The response carries the
+// group's ID, not the group document: pass GroupID to GetGroup to fetch it.
+func (c *Client) GetGroupBySubscriptionID(ctx context.Context, subscriptionID string) (*GroupSubscriptionInfo, error) {
 	if subscriptionID == "" {
 		return nil, &core.ValidationError{Field: "subscriptionID", Message: "subscription ID is required"}
 	}
-	var group Group
-	if err := c.baseClient.DoRequest(ctx, http.MethodGet, fmt.Sprintf("/subscription_info/%s", subscriptionID), nil, nil, &group); err != nil {
+	var info GroupSubscriptionInfo
+	if err := c.baseClient.DoRequest(ctx, http.MethodGet, fmt.Sprintf("/subscription_info/%s", subscriptionID), nil, nil, &info); err != nil {
 		return nil, err
 	}
-	return &group, nil
+	return &info, nil
 }
 
 // CreateGroup creates a new group (POST /groups).

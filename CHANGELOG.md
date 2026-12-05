@@ -37,6 +37,21 @@ also gains `IdentityProvider`, `IdentityProviderDisplayName` and
 Python globus-cli's `whoami --linked-identities` reads, and unlike
 introspection it works for native clients. Additive. Closes #86.
 
+### Fixed — GetGroupBySubscriptionID returns the subscription lookup; Group gains session, terms and subscription fields (v4 module)
+
+`groups.Client.GetGroupBySubscriptionID` (`GET /subscription_info/{id}`)
+decoded `{group_id, subscription_id, subscription_info}` as a `Group`, so
+`Group.ID` was always empty and the subscription data was lost. **Breaking**
+within the v4 line: it now returns `(*GroupSubscriptionInfo, error)` instead of
+`(*Group, error)`, matching Python's `get_group_by_subscription_id`.
+`GroupSubscriptionInfo` has `GroupID`, `SubscriptionID` and `SubscriptionInfo`;
+pass `GroupID` to `GetGroup` for the group itself. New `SubscriptionInfo`
+(`name`, `subscriber_name`, `is_high_assurance`, `is_baa`, `connectors`) and
+`SubscriptionConnector` (`is_ha`, `is_baa`) types. `Group` gains
+`EnforceSession`, `SessionLimit`, `SessionTimeouts`, `TermsAndConditions` and
+`SubscriptionInfo` (nil when null), which `globus group show` and
+`get-by-subscription` display (additive). Closes #89.
+
 ### Fixed — BatchMembershipAction returns per-action results and errors (v4 module)
 
 `groups.Client.BatchMembershipAction` decoded the `POST /groups/{id}` response

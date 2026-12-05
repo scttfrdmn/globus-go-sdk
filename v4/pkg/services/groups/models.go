@@ -30,6 +30,20 @@ type Group struct {
 	// SubscriptionID is set for groups tied to a Globus subscription; null
 	// (empty) otherwise.
 	SubscriptionID string `json:"subscription_id,omitempty"`
+	// SubscriptionInfo describes the subscription for a group with a
+	// SubscriptionID; nil when subscription_info is null or absent.
+	SubscriptionInfo *SubscriptionInfo `json:"subscription_info,omitempty"`
+	// EnforceSession reports strict session enforcement (Python CLI's
+	// "Session Enforcement: strict").
+	EnforceSession bool `json:"enforce_session"`
+	// SessionLimit is the group's session limit in seconds.
+	SessionLimit int `json:"session_limit,omitempty"`
+	// SessionTimeouts is the session_timeouts document, passed through as
+	// returned (often empty).
+	SessionTimeouts map[string]interface{} `json:"session_timeouts,omitempty"`
+	// TermsAndConditions is the group's terms and conditions text; empty when
+	// it has none.
+	TermsAndConditions string `json:"terms_and_conditions,omitempty"`
 	// Memberships is populated only when a group is fetched with
 	// include=memberships; the Groups API has no separate members endpoint.
 	Memberships []Member `json:"memberships,omitempty"`
@@ -38,6 +52,34 @@ type Group struct {
 	// (member/manager/admin) — the only way to distinguish manager from member,
 	// since the Group-level IsGroupAdmin/IsMember bools cannot.
 	MyMemberships []Member `json:"my_memberships,omitempty"`
+}
+
+// SubscriptionInfo is a group's subscription_info document. A group fetched
+// with GetGroup carries every field; GetGroupBySubscriptionID returns only
+// IsHighAssurance, IsBAA and Connectors.
+type SubscriptionInfo struct {
+	Name            string `json:"name,omitempty"`
+	SubscriberName  string `json:"subscriber_name,omitempty"`
+	IsHighAssurance bool   `json:"is_high_assurance"`
+	IsBAA           bool   `json:"is_baa"`
+	// Connectors maps a connector ID to its flags under this subscription.
+	Connectors map[string]SubscriptionConnector `json:"connectors,omitempty"`
+}
+
+// SubscriptionConnector is one entry of SubscriptionInfo.Connectors.
+type SubscriptionConnector struct {
+	IsHA  bool `json:"is_ha"`
+	IsBAA bool `json:"is_baa"`
+}
+
+// GroupSubscriptionInfo is the response to GetGroupBySubscriptionID
+// (GET /subscription_info/{subscription_id}): the ID of the group that
+// provides the subscription and the subscription's (restricted) info. Fetch
+// the group itself with GetGroup(GroupID).
+type GroupSubscriptionInfo struct {
+	GroupID          string            `json:"group_id"`
+	SubscriptionID   string            `json:"subscription_id"`
+	SubscriptionInfo *SubscriptionInfo `json:"subscription_info,omitempty"`
 }
 
 // GroupCreate represents the data needed to create a new group
