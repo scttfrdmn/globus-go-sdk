@@ -4,10 +4,12 @@ package core
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -212,6 +214,102 @@ func TestEmptyAuthorizerHeaderOmitted(t *testing.T) {
 	}
 	if present {
 		t.Error("Authorization header sent, want none for an empty authorizer header")
+	}
+}
+
+// TestDoRequestEmptyBody verifies an empty 2xx body leaves result untouched
+// and returns nil, while a truncated JSON body still fails to decode.
+func TestDoRequestEmptyBody(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		wantErr bool
+	}{
+		{name: "204 No Content", status: http.StatusNoContent},
+		{name: "200 empty body", status: http.StatusOK},
+		{name: "200 whitespace body", status: http.StatusOK, body: " \n"},
+		{name: "200 truncated JSON", status: http.StatusOK, body: `{"a":`, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+
+			client, err := NewClient(&Config{
+				AccessToken: "test-token",
+				Scopes:      []string{"test-scope"},
+				BaseURL:     server.URL,
+				RetryConfig: &RetryConfig{MaxRetries: 0},
+			})
+			if err != nil {
+				t.Fatalf("NewClient() error = %v", err)
+			}
+
+			result := map[string]string{"kept": "yes"}
+			err = client.DoRequest(context.Background(), http.MethodDelete, "/thing", nil, nil, &result)
+			if tt.wantErr {
+				var valErr *ValidationError
+				if !errors.As(err, &valErr) {
+					t.Fatalf("DoRequest() error = %v, want *ValidationError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("DoRequest() error = %v, want nil", err)
+			}
+			if len(result) != 1 || result["kept"] != "yes" {
+				t.Errorf("result = %v, want it untouched", result)
+			}
+		})
+	}
+}
+
+// roundTripFunc adapts a function to http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestDoRequestRetryRewindsBody verifies a retry resends the full request body
+// through a custom transport, which (unlike http.Transport) does not rewind it.
+func TestDoRequestRetryRewindsBody(t *testing.T) {
+	var bodies []string
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		b, _ := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		bodies = append(bodies, string(b))
+		status := http.StatusOK
+		if len(bodies) == 1 {
+			status = http.StatusServiceUnavailable
+		}
+		return &http.Response{
+			StatusCode: status,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    r,
+		}, nil
+	})
+
+	client, err := NewClient(&Config{
+		AccessToken: "test-token",
+		Scopes:      []string{"test-scope"},
+		BaseURL:     "https://example.invalid",
+		HTTPClient:  &http.Client{Transport: transport},
+		RetryConfig: fastRetry(1),
+	})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+
+	if err := client.DoRequest(context.Background(), http.MethodPost, "/thing", nil, map[string]string{"a": "b"}, nil); err != nil {
+		t.Fatalf("DoRequest() error = %v", err)
+	}
+	if len(bodies) != 2 || bodies[0] != `{"a":"b"}` || bodies[1] != `{"a":"b"}` {
+		t.Errorf("bodies = %q, want the JSON body on both attempts", bodies)
 	}
 }
 

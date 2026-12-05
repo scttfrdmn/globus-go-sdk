@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -104,20 +105,8 @@ func (c *Client) doRequestURL(ctx context.Context, method, reqURL string, body i
 	// Set headers
 	req.Header.Set("User-Agent", c.config.UserAgent)
 	if !skipAuth {
-		if c.config.Authorizer != nil {
-			authHeader, authErr := c.config.Authorizer.GetAuthorizationHeader(ctx)
-			if authErr != nil {
-				return &NetworkError{
-					Operation: "get_auth_header",
-					Message:   "authorizer failed to provide authorization header",
-					Err:       authErr,
-				}
-			}
-			if authHeader != "" {
-				req.Header.Set("Authorization", authHeader)
-			}
-		} else {
-			req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.config.AccessToken))
+		if err := c.setAuthorization(ctx, req); err != nil {
+			return err
 		}
 	}
 	if contentType != "" {
@@ -138,9 +127,12 @@ func (c *Client) doRequestURL(ctx context.Context, method, reqURL string, body i
 		return NewAPIError(resp, string(bodyBytes))
 	}
 
-	// Decode response if result is provided
+	// Decode response if result is provided. An empty body (204 No Content,
+	// a HEAD response, or a 200 with no content) leaves result untouched: the
+	// decoder reports io.EOF only when there is no JSON value at all, while a
+	// truncated document is io.ErrUnexpectedEOF and still fails.
 	if result != nil {
-		if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+		if err := json.NewDecoder(resp.Body).Decode(result); err != nil && !errors.Is(err, io.EOF) {
 			return &ValidationError{
 				Message: fmt.Sprintf("failed to decode response: %v", err),
 			}
@@ -150,12 +142,49 @@ func (c *Client) doRequestURL(ctx context.Context, method, reqURL string, body i
 	return nil
 }
 
-// doWithRetry performs an HTTP request with retry logic
+// setAuthorization sets req's Authorization header from the configured
+// Authorizer, or from the static AccessToken when there is no Authorizer. An
+// Authorizer that returns "" (e.g. a native client's) leaves req with no
+// Authorization header, removing any already set, rather than an empty one.
+func (c *Client) setAuthorization(ctx context.Context, req *http.Request) error {
+	if c.config.Authorizer == nil {
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.config.AccessToken))
+		return nil
+	}
+	authHeader, err := c.config.Authorizer.GetAuthorizationHeader(ctx)
+	if err != nil {
+		return &NetworkError{
+			Operation: "get_auth_header",
+			Message:   "authorizer failed to provide authorization header",
+			Err:       err,
+		}
+	}
+	if authHeader == "" {
+		req.Header.Del("Authorization")
+		return nil
+	}
+	req.Header.Set("Authorization", authHeader)
+	return nil
+}
+
+// doWithRetry performs an HTTP request with the client's HTTP client and retry
+// policy. A retryable status that persists through the last attempt is reported
+// as an "attempts exhausted" NetworkError.
 func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
+	return c.send(ctx, c.config.HTTPClient, req, c.config.RetryConfig.MaxRetries, false)
+}
+
+// send performs req with httpClient, retrying up to maxRetries times on
+// transport errors and on the configured retryable status codes, with
+// exponential backoff. Each retry rewinds the request body with req.GetBody,
+// since the previous attempt consumed it. When keepLast is true, a retryable
+// status on the final attempt is returned as the response instead of being
+// turned into an "attempts exhausted" NetworkError.
+func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Request, maxRetries int, keepLast bool) (*http.Response, error) {
 	retryConfig := c.config.RetryConfig
 	var lastErr error
 
-	for attempt := 0; attempt <= retryConfig.MaxRetries; attempt++ {
+	for attempt := 0; attempt <= maxRetries; attempt++ {
 		// Check context before making request
 		if err := ctx.Err(); err != nil {
 			return nil, &NetworkError{
@@ -165,10 +194,24 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 			}
 		}
 
-		// Make the request
-		resp, err := c.config.HTTPClient.Do(req)
+		// Rewind the body consumed by the previous attempt.
+		if attempt > 0 && req.GetBody != nil {
+			body, err := req.GetBody()
+			if err != nil {
+				return nil, &NetworkError{
+					Operation: "rewind_body",
+					Message:   "failed to rewind request body for retry",
+					Err:       err,
+				}
+			}
+			req.Body = body
+		}
 
-		// If no error and status is not retryable, return immediately
+		// Make the request
+		resp, err := httpClient.Do(req)
+
+		// If no error and status is not retryable (or this is the last
+		// attempt and the caller wants the final response), return it.
 		if err == nil {
 			shouldRetry := false
 			for _, code := range retryConfig.RetryableStatusCodes {
@@ -177,7 +220,7 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 					break
 				}
 			}
-			if !shouldRetry {
+			if !shouldRetry || (keepLast && attempt == maxRetries) {
 				return resp, nil
 			}
 			// Close response body for retryable errors
@@ -188,7 +231,7 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 		}
 
 		// Don't sleep after the last attempt
-		if attempt < retryConfig.MaxRetries {
+		if attempt < maxRetries {
 			backoff := c.calculateBackoff(attempt, retryConfig)
 			select {
 			case <-time.After(backoff):
@@ -206,7 +249,7 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 	// All retries exhausted
 	return nil, &NetworkError{
 		Operation: "http_request",
-		Message:   fmt.Sprintf("all %d retry attempts exhausted", retryConfig.MaxRetries),
+		Message:   fmt.Sprintf("all %d retry attempts exhausted", maxRetries),
 		Err:       lastErr,
 	}
 }

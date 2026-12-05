@@ -10,6 +10,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `core.Client` raw requests (v4 module)
+
+`core.Client.DoRawRequest(ctx, *RawRequest) (*RawResponse, error)` sends an
+arbitrary request with the client's base URL, authorization, user agent, HTTP
+client and retry policy, and returns the status code, response headers and raw
+body bytes, like Python's `BaseClient.request`. `RawRequest` takes the method,
+a path joined onto the base URL, query, extra headers (which override the
+defaults but never Authorization), an unencoded `io.Reader` body and an optional
+content type, plus `NoRetry`, `NoRedirects` and `AllowErrors`. As in Python,
+statuses 200–399 succeed. Any other status returns the `RawResponse` together
+with the same `*APIError` that `DoRequest` returns, or a nil error with
+`AllowErrors`. A retryable status that outlasts the retries comes back as that
+response, not as an "attempts exhausted" `NetworkError`. Backs the CLI's
+`globus api` passthrough. Additive. Closes #91.
+
+### Fixed — empty 2xx bodies failed to decode; retries could resend an empty body (v4 module)
+
+`DoRequest` (and `DoRequestURL`/`DoRequestNoAuth`) with a non-nil `result`
+failed on an empty 2xx body (204 No Content, a HEAD response, or a 200 with no
+content) with `failed to decode response: EOF`. An empty body now leaves
+`result` untouched and returns nil; a truncated JSON body still fails. Retries
+now rewind the request body with `GetBody` before each attempt; through a custom
+`http.RoundTripper`, a retried POST or PUT used to send an empty body. Part
+of #91.
+
 ### Fixed — RevokeToken works for native clients; Basic-auth clients need no Scopes (v4 module)
 
 New `auth.NewNativeAppClient(ctx, clientID, cfg)` builds an Auth client for a
