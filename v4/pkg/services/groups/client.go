@@ -156,7 +156,12 @@ func (c *Client) DeleteGroup(ctx context.Context, groupID string) error {
 // (POST /groups/{id}). This is the sole membership-mutation endpoint: add,
 // invite, accept, approve, change_role, decline, join, leave, reject, remove, and
 // request_join are all expressed here.
-func (c *Client) BatchMembershipAction(ctx context.Context, groupID string, actions *BatchMembershipActions) (*Group, error) {
+//
+// The result holds each action's membership records and the per-identity
+// errors Groups reported. A rejected action still comes back as HTTP 200, so a
+// nil error only means the request was accepted: call result.Err() (or inspect
+// result.Errors) to find actions that failed.
+func (c *Client) BatchMembershipAction(ctx context.Context, groupID string, actions *BatchMembershipActions) (*BatchMembershipResult, error) {
 	if groupID == "" {
 		return nil, &core.ValidationError{Field: "groupID", Message: "group ID is required"}
 	}
@@ -164,7 +169,7 @@ func (c *Client) BatchMembershipAction(ctx context.Context, groupID string, acti
 		return nil, &core.ValidationError{Field: "actions", Message: "actions are required"}
 	}
 
-	var result Group
+	var result BatchMembershipResult
 	if err := c.baseClient.DoRequest(ctx, http.MethodPost, fmt.Sprintf("/groups/%s", groupID), nil, actions, &result); err != nil {
 		return nil, err
 	}

@@ -37,6 +37,20 @@ also gains `IdentityProvider`, `IdentityProviderDisplayName` and
 Python globus-cli's `whoami --linked-identities` reads, and unlike
 introspection it works for native clients. Additive. Closes #86.
 
+### Fixed — BatchMembershipAction returns per-action results and errors (v4 module)
+
+`groups.Client.BatchMembershipAction` decoded the `POST /groups/{id}` response
+as a `Group`, dropping the per-action membership lists and the `errors` map.
+Groups reports a rejected action as HTTP 200 with an empty list and
+`errors[action]`, so callers could not tell success from failure. **Breaking**
+within the v4 line: it now returns `(*BatchMembershipResult, error)` instead of
+`(*Group, error)`; the `Group` was never populated. `BatchMembershipResult` has
+one `[]Member` per action (`Accept`, `Add`, ..., `RequestJoin`; also via
+`Results("add")`) and `Errors map[string][]MembershipActionError`
+(`code`/`detail`/`identity_id`). `Err()` returns a `*BatchMembershipError` when
+any action reported errors; a batch can partly succeed. `Member` gains
+`GroupID` (`group_id`). Closes #88.
+
 ### Added — `Group.GroupType` and `Group.SubscriptionID` (v4 module)
 
 `groups.Group` now decodes `group_type` ("regular"/"plus") and

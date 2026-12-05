@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: 2025-2026 Scott Friedman and Project Contributors
 package groups
 
-import "time"
+import (
+	"sort"
+	"strings"
+	"time"
+)
 
 // Group represents a Globus group
 type Group struct {
@@ -77,9 +81,12 @@ type GetMyGroupsOptions struct {
 }
 
 // Member represents a group membership entry, as embedded in a group document
-// fetched with include=memberships. The Groups API has no standalone member
+// fetched with include=memberships or my_memberships, and as returned for each
+// action by BatchMembershipAction. The Groups API has no standalone member
 // resource; role is a string (member/manager/admin), not a role ID.
 type Member struct {
+	// GroupID is the group the membership belongs to.
+	GroupID        string    `json:"group_id,omitempty"`
 	IdentityID     string    `json:"identity_id"`
 	Username       string    `json:"username"`
 	Email          string    `json:"email"`
@@ -124,6 +131,127 @@ type BatchMembershipActions struct {
 	Reject      []MemberID       `json:"reject,omitempty"`
 	Remove      []MemberID       `json:"remove,omitempty"`
 	RequestJoin []MemberID       `json:"request_join,omitempty"`
+}
+
+// BatchMembershipResult is the response to BatchMembershipAction
+// (POST /groups/{id}). Each action key holds the membership records the action
+// produced. Groups reports a rejected action as HTTP 200 with an empty or
+// absent result list and per-identity entries under Errors[action], so check
+// Err (or Errors) as well as the error returned by BatchMembershipAction. A
+// batch can partly succeed: some identities appear in an action's result list
+// and others under Errors for the same action.
+type BatchMembershipResult struct {
+	Accept      []Member `json:"accept,omitempty"`
+	Add         []Member `json:"add,omitempty"`
+	Approve     []Member `json:"approve,omitempty"`
+	ChangeRole  []Member `json:"change_role,omitempty"`
+	Decline     []Member `json:"decline,omitempty"`
+	Invite      []Member `json:"invite,omitempty"`
+	Join        []Member `json:"join,omitempty"`
+	Leave       []Member `json:"leave,omitempty"`
+	Reject      []Member `json:"reject,omitempty"`
+	Remove      []Member `json:"remove,omitempty"`
+	RequestJoin []Member `json:"request_join,omitempty"`
+	// Errors maps an action key (e.g. "add") to the identities the action
+	// could not be applied to.
+	Errors map[string][]MembershipActionError `json:"errors,omitempty"`
+}
+
+// MembershipActionError is one entry of BatchMembershipResult.Errors: an
+// identity a batch membership action failed for.
+type MembershipActionError struct {
+	Code       string `json:"code"`
+	Detail     string `json:"detail"`
+	IdentityID string `json:"identity_id"`
+}
+
+// Results returns the membership records for an action key as sent in
+// BatchMembershipActions ("accept", "add", "approve", "change_role",
+// "decline", "invite", "join", "leave", "reject", "remove", "request_join"),
+// or nil for an unknown key.
+func (r *BatchMembershipResult) Results(action string) []Member {
+	if r == nil {
+		return nil
+	}
+	switch action {
+	case "accept":
+		return r.Accept
+	case "add":
+		return r.Add
+	case "approve":
+		return r.Approve
+	case "change_role":
+		return r.ChangeRole
+	case "decline":
+		return r.Decline
+	case "invite":
+		return r.Invite
+	case "join":
+		return r.Join
+	case "leave":
+		return r.Leave
+	case "reject":
+		return r.Reject
+	case "remove":
+		return r.Remove
+	case "request_join":
+		return r.RequestJoin
+	}
+	return nil
+}
+
+// Err returns a *BatchMembershipError holding the actions that reported
+// errors, or nil if Errors has no entries. The result lists may still hold
+// the memberships the batch did apply.
+func (r *BatchMembershipResult) Err() error {
+	if r == nil {
+		return nil
+	}
+	failed := make(map[string][]MembershipActionError)
+	for action, errs := range r.Errors {
+		if len(errs) > 0 {
+			failed[action] = errs
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	return &BatchMembershipError{Errors: failed}
+}
+
+// BatchMembershipError is the error BatchMembershipResult.Err returns when
+// Groups reported per-identity failures for one or more actions.
+type BatchMembershipError struct {
+	// Errors maps each failed action key to its non-empty error list.
+	Errors map[string][]MembershipActionError
+}
+
+// Error lists each failure as "action: detail [code] (identity_id)", sorted
+// by action.
+func (e *BatchMembershipError) Error() string {
+	actions := make([]string, 0, len(e.Errors))
+	for action := range e.Errors {
+		actions = append(actions, action)
+	}
+	sort.Strings(actions)
+
+	var parts []string
+	for _, action := range actions {
+		for _, f := range e.Errors[action] {
+			msg := action + ":"
+			if f.Detail != "" {
+				msg += " " + f.Detail
+			}
+			if f.Code != "" {
+				msg += " [" + f.Code + "]"
+			}
+			if f.IdentityID != "" {
+				msg += " (" + f.IdentityID + ")"
+			}
+			parts = append(parts, msg)
+		}
+	}
+	return "groups batch membership action failed: " + strings.Join(parts, "; ")
 }
 
 // GroupPolicies represents the policy settings for a group (GET/PUT
