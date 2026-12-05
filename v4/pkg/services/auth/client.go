@@ -18,10 +18,17 @@ import (
 type Client struct {
 	baseClient *core.Client
 	baseURL    string
+	// nativeClientID is set by NewNativeAppClient: the client has an ID but no
+	// credential, so RevokeToken identifies it with client_id in the body.
+	nativeClientID string
 }
 
-// NewClient creates a new v4 Auth client
-// In v4, config is required and must include explicit scopes
+// NewClient creates a new v4 Auth client.
+// In v4, config is required and must include explicit scopes, unless its
+// Authorizer is a core.ClientAuthorizer: a confidential client built with
+// authorizers.NewBasicAuthAuthorizer(clientID, clientSecret) needs none for
+// IntrospectToken, RevokeToken and the token grants (upstream
+// ConfidentialAppAuthClient). For a native app, use NewNativeAppClient.
 func NewClient(ctx context.Context, config *core.Config) (*Client, error) {
 	// Set default Auth service URL if not provided
 	if config.BaseURL == "" {
@@ -39,6 +46,52 @@ func NewClient(ctx context.Context, config *core.Config) (*Client, error) {
 		baseURL:    config.BaseURL,
 	}, nil
 }
+
+// NewNativeAppClient creates an Auth client for a native (public) app, which has
+// a client ID but no secret, mirroring upstream NativeAppAuthClient. Requests
+// carry no Authorization header, and RevokeToken sends client_id in the form
+// body, as RFC 7009 requires of a client that cannot authenticate. No scopes
+// are required. Use it for RevokeToken and for the grants that take a client
+// ID (RefreshToken, ExchangeAuthorizationCode, the device flow).
+//
+// config may be nil, or set BaseURL, HTTPClient, RetryConfig and so on; its
+// AccessToken and Authorizer must be unset. config is not modified.
+func NewNativeAppClient(ctx context.Context, clientID string, config *core.Config) (*Client, error) {
+	if clientID == "" {
+		return nil, &core.ValidationError{Field: "clientID", Message: "client ID is required"}
+	}
+	var cfg core.Config
+	if config != nil {
+		cfg = *config
+	}
+	if cfg.AccessToken != "" || cfg.Authorizer != nil {
+		return nil, &core.ValidationError{
+			Field:   "Authorizer",
+			Message: "a native app client sends no credentials; leave AccessToken and Authorizer unset",
+		}
+	}
+	cfg.Authorizer = nativeAppAuthorizer{clientID: clientID}
+
+	c, err := NewClient(ctx, &cfg)
+	if err != nil {
+		return nil, err
+	}
+	c.nativeClientID = clientID
+	return c, nil
+}
+
+// nativeAppAuthorizer identifies a native app without authenticating it: like
+// upstream NullAuthorizer it yields no Authorization header. It is a
+// core.ClientAuthorizer, so the config needs no scopes.
+type nativeAppAuthorizer struct{ clientID string }
+
+func (a nativeAppAuthorizer) GetAuthorizationHeader(context.Context) (string, error) {
+	return "", nil
+}
+
+func (a nativeAppAuthorizer) HandleMissingAuthorization(context.Context) bool { return false }
+
+func (a nativeAppAuthorizer) ClientID() string { return a.clientID }
 
 // GetUserInfo retrieves user information (requires openid scope). The linked
 // identities in UserInfo.IdentitySet are returned only when the token also has
@@ -62,8 +115,9 @@ func (c *Client) GetUserInfo(ctx context.Context) (*UserInfo, error) {
 // This endpoint authenticates the *client*, not a user. A confidential client
 // must construct the auth Client with a client-authenticating authorizer —
 // authorizers.NewBasicAuthAuthorizer(clientID, clientSecret) — so the request
-// carries "Authorization: Basic base64(id:secret)" as RFC 7662 requires. A
-// user Bearer token is not accepted here.
+// carries "Authorization: Basic base64(id:secret)" as RFC 7662 requires; the
+// config then needs no Scopes. A user Bearer token is not accepted here, and
+// native apps cannot introspect.
 func (c *Client) IntrospectToken(ctx context.Context, token string, opts *IntrospectOptions) (*TokenIntrospection, error) {
 	if token == "" {
 		return nil, &core.ValidationError{
@@ -87,7 +141,18 @@ func (c *Client) IntrospectToken(ctx context.Context, token string, opts *Intros
 	return &introspection, nil
 }
 
-// RevokeToken revokes an OAuth2 token. The request is form-encoded.
+// RevokeToken revokes an access or refresh token (POST /oauth2/token/revoke,
+// RFC 7009). The request is form-encoded and, like upstream
+// AuthLoginClient.oauth2_revoke_token, identifies the client by how this
+// Client was built:
+//
+//   - NewNativeAppClient: no Authorization header; client_id is sent in the
+//     form body.
+//   - NewClient with authorizers.NewBasicAuthAuthorizer(clientID, secret): HTTP
+//     Basic auth (a confidential client). No scopes are needed.
+//
+// A native app must not use Basic auth with an empty secret: Globus Auth
+// rejects it.
 // v4: Context is always first parameter
 func (c *Client) RevokeToken(ctx context.Context, token string) error {
 	if token == "" {
@@ -99,6 +164,9 @@ func (c *Client) RevokeToken(ctx context.Context, token string) error {
 
 	data := url.Values{}
 	data.Set("token", token)
+	if c.nativeClientID != "" {
+		data.Set("client_id", c.nativeClientID)
+	}
 
 	return c.baseClient.DoRequest(ctx, http.MethodPost, "/oauth2/token/revoke", nil, data, nil)
 }

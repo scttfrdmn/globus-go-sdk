@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — RevokeToken works for native clients; Basic-auth clients need no Scopes (v4 module)
+
+New `auth.NewNativeAppClient(ctx, clientID, cfg)` builds an Auth client for a
+native (public) app, like upstream `NativeAppAuthClient`: it sends no
+Authorization header, and `RevokeToken` puts `client_id` in the form body as
+RFC 7009 requires of a client without a secret. Previously `RevokeToken` sent
+only `token`, so a native app had to use Basic auth with an empty secret,
+which Globus Auth rejects. Confidential clients still use
+`authorizers.NewBasicAuthAuthorizer`, and `core.Config.Validate` no longer
+demands `Scopes` for them: new `core.ClientAuthorizer` interface (implemented
+by `BasicAuthAuthorizer` via a new `ClientID()` method) marks authorizers for
+client-authenticated calls (introspect, revoke, token grants), which request no
+scope. Core also now omits the Authorization header when an authorizer returns
+an empty value, instead of sending `Authorization: `. Additive. Closes #87.
+
 ### Added — `UserInfo.IdentitySet` and identity provider fields (v4 module)
 
 `auth.UserInfo` now decodes `identity_set`, the identities linked to the
