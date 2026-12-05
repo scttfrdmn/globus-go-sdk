@@ -306,3 +306,11 @@ type GroupPolicies struct {
 	SignupFields                   []string `json:"signup_fields"`
 	AuthenticationAssuranceTimeout *int     `json:"authentication_assurance_timeout,omitempty"`
 }
+
+// SubscriptionAdminVerified is the response to SetSubscriptionAdminVerified
+// (PUT /groups/{id}/subscription_admin_verified). SubscriptionAdminVerifiedID
+// is nil (JSON null) when the verification was cleared.
+type SubscriptionAdminVerified struct {
+	GroupID                     string  `json:"group_id"`
+	SubscriptionAdminVerifiedID *string `json:"subscription_admin_verified_id"`
+}

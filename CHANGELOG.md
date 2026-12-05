@@ -37,6 +37,20 @@ also gains `IdentityProvider`, `IdentityProviderDisplayName` and
 Python globus-cli's `whoami --linked-identities` reads, and unlike
 introspection it works for native clients. Additive. Closes #86.
 
+### Changed — SetSubscriptionAdminVerified and SetGroupPolicies return the response; `Endpoint.EntityType` and owner/HA/non-functional fields (v4 module)
+
+`groups.Client.SetSubscriptionAdminVerified` and `SetGroupPolicies` discarded
+the response document, so callers could not print what the service returned.
+**Breaking** within the v4 line: `SetSubscriptionAdminVerified` now returns
+`(*SubscriptionAdminVerified, error)` (`group_id`,
+`subscription_admin_verified_id`, nil when cleared) and `SetGroupPolicies`
+returns `(*GroupPolicies, error)`, both instead of `error`; callers that only
+need the error can discard the first value. `transfer.Endpoint` gains
+`EntityType` (`entity_type`, e.g. `GCSv5_endpoint`, `GCP_mapped_collection`),
+`OwnerID` (`owner_id`), `HighAssurance` (`high_assurance`) and `NonFunctional`
+(`non_functional`), so callers no longer have to infer them (additive).
+Closes #90.
+
 ### Fixed — GetGroupBySubscriptionID returns the subscription lookup; Group gains session, terms and subscription fields (v4 module)
 
 `groups.Client.GetGroupBySubscriptionID` (`GET /subscription_info/{id}`)

@@ -54,6 +54,19 @@ type Endpoint struct {
 	PreferredConcurrency int       `json:"preferred_concurrency,omitempty"`
 	Created              time.Time `json:"creation_time"`
 	LastModified         time.Time `json:"last_modified_time,omitempty"`
+	// EntityType is the kind of endpoint or collection: GCSv5_endpoint,
+	// GCSv5_mapped_collection, GCSv5_guest_collection, GCP_mapped_collection,
+	// GCP_guest_collection, GCSv4_host or GCSv4_share.
+	EntityType string `json:"entity_type,omitempty"`
+	// OwnerID is the identity ID of the owner (Owner is its username). For a
+	// GCSv5 collection it is the ID of the GCS endpoint that hosts it.
+	OwnerID string `json:"owner_id,omitempty"`
+	// HighAssurance reports whether the endpoint or collection is high
+	// assurance.
+	HighAssurance bool `json:"high_assurance"`
+	// NonFunctional is true for an endpoint that cannot be used for transfers
+	// itself, such as a GCSv5 endpoint (its collections are used instead).
+	NonFunctional bool `json:"non_functional"`
 
 	// Globus Connect Server v5 fields. Populated for GCSv5 endpoints and
 	// collections; null/empty for other entity types. GCSManagerURL is the base

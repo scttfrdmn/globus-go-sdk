@@ -185,14 +185,18 @@ func TestSetSubscriptionAdminVerified(t *testing.T) {
 			v, present := body["subscription_admin_verified_id"]
 			assert.True(t, present)
 			assert.Nil(t, v)
-			w.WriteHeader(http.StatusOK)
+			testhelpers.RespondJSON(w, http.StatusOK, map[string]interface{}{
+				"group_id": "grp-1", "subscription_admin_verified_id": nil,
+			})
 		})
 		client, err := groups.NewClient(context.Background(), groupsTestConfig(server.URL))
 		require.NoError(t, err)
 		defer client.Close()
 
-		err = client.SetSubscriptionAdminVerified(context.Background(), "grp-1", nil)
-		assert.NoError(t, err)
+		res, err := client.SetSubscriptionAdminVerified(context.Background(), "grp-1", nil)
+		require.NoError(t, err)
+		assert.Equal(t, "grp-1", res.GroupID)
+		assert.Nil(t, res.SubscriptionAdminVerifiedID)
 	})
 }
 

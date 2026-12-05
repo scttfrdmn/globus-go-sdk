@@ -191,26 +191,35 @@ func (c *Client) GetGroupPolicies(ctx context.Context, groupID string) (*GroupPo
 }
 
 // SetGroupPolicies replaces the policy settings for a group
-// (PUT /groups/{id}/policies).
-func (c *Client) SetGroupPolicies(ctx context.Context, groupID string, policies *GroupPolicies) error {
+// (PUT /groups/{id}/policies) and returns the policies the service stored.
+func (c *Client) SetGroupPolicies(ctx context.Context, groupID string, policies *GroupPolicies) (*GroupPolicies, error) {
 	if groupID == "" {
-		return &core.ValidationError{Field: "groupID", Message: "group ID is required"}
+		return nil, &core.ValidationError{Field: "groupID", Message: "group ID is required"}
 	}
 	if policies == nil {
-		return &core.ValidationError{Field: "policies", Message: "policies are required"}
+		return nil, &core.ValidationError{Field: "policies", Message: "policies are required"}
 	}
-	return c.baseClient.DoRequest(ctx, http.MethodPut, fmt.Sprintf("/groups/%s/policies", groupID), nil, policies, nil)
+	var result GroupPolicies
+	if err := c.baseClient.DoRequest(ctx, http.MethodPut, fmt.Sprintf("/groups/%s/policies", groupID), nil, policies, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // SetSubscriptionAdminVerified sets (or clears) the subscription that
 // admin-verifies a group (PUT /groups/{id}/subscription_admin_verified). Pass a
-// nil subscriptionID to disassociate (sends a JSON null).
-func (c *Client) SetSubscriptionAdminVerified(ctx context.Context, groupID string, subscriptionID *string) error {
+// nil subscriptionID to disassociate (sends a JSON null). It returns the
+// service's response: the group ID and its admin-verified subscription ID.
+func (c *Client) SetSubscriptionAdminVerified(ctx context.Context, groupID string, subscriptionID *string) (*SubscriptionAdminVerified, error) {
 	if groupID == "" {
-		return &core.ValidationError{Field: "groupID", Message: "group ID is required"}
+		return nil, &core.ValidationError{Field: "groupID", Message: "group ID is required"}
 	}
 	body := map[string]interface{}{"subscription_admin_verified_id": subscriptionID}
-	return c.baseClient.DoRequest(ctx, http.MethodPut, fmt.Sprintf("/groups/%s/subscription_admin_verified", groupID), nil, body, nil)
+	var result SubscriptionAdminVerified
+	if err := c.baseClient.DoRequest(ctx, http.MethodPut, fmt.Sprintf("/groups/%s/subscription_admin_verified", groupID), nil, body, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // GetIdentityPreferences retrieves the caller's Groups preferences
