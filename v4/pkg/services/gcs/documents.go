@@ -2,14 +2,62 @@
 // SPDX-FileCopyrightText: 2025-2026 Scott Friedman and Project Contributors
 package gcs
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // This file holds the request-document builders for the GCS Manager API. Each is
 // posted/patched as the request body directly (no envelope). DataType is
-// omitempty; when unset the service assumes the base "#1.0.0" version. Nullable
-// fields use pointers so an explicit null can be distinguished from omitted.
+// omitempty; when unset the service assumes the base "#1.0.0" version. Optional
+// fields use pointers or omitempty, so an unset field is left out of the body.
+//
+// Every document also has an AdditionalFields map, like the additional_fields
+// parameter of the upstream document classes. Its entries are merged into the
+// JSON body when the document is marshaled and replace a typed field with the
+// same key. Use it to send fields the struct does not model, and to send values
+// the typed fields cannot express because they are omitempty: a nil value sends
+// an explicit JSON null and an empty slice sends []. For example, to clear an
+// endpoint's subscription and GridFTP port, and a collection's allowed sharing
+// users:
+//
+//	doc := &gcs.EndpointDocument{AdditionalFields: map[string]interface{}{
+//		"subscription_id":              nil,
+//		"gridftp_control_channel_port": nil,
+//	}}
+//	col := &gcs.CollectionDocument{AdditionalFields: map[string]interface{}{
+//		"sharing_users_allow": []string{},
+//	}}
+//
+// To send a caller-supplied JSON object as-is (as "globus user-credential
+// create from-json" does), decode it into a map and use that map as
+// AdditionalFields of an otherwise empty document.
+
+// marshalWithAdditional marshals v (a document converted to a type without a
+// MarshalJSON method) and merges extra into the resulting JSON object; extra
+// entries replace fields of the same name. With no extra fields the output is
+// exactly json.Marshal(v).
+func marshalWithAdditional(v interface{}, extra map[string]interface{}) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil || len(extra) == 0 {
+		return b, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return nil, err
+	}
+	for k, val := range extra {
+		raw, err := json.Marshal(val)
+		if err != nil {
+			return nil, fmt.Errorf("gcs: marshal additional field %q: %w", k, err)
+		}
+		fields[k] = raw
+	}
+	return json.Marshal(fields)
+}
 
 // CollectionDocument is the create/update body for a mapped or guest collection.
+// To send null for a *string field, or [] for a list, use AdditionalFields.
 type CollectionDocument struct {
 	DataType       string `json:"DATA_TYPE,omitempty"`
 	CollectionType string `json:"collection_type,omitempty"` // "mapped" | "guest"
@@ -54,9 +102,21 @@ type CollectionDocument struct {
 	UserCredentialID           string          `json:"user_credential_id,omitempty"`
 	SkipAutoDelete             *bool           `json:"skip_auto_delete,omitempty"`
 	ActivityNotificationPolicy json.RawMessage `json:"activity_notification_policy,omitempty"`
+
+	// AdditionalFields are merged into the JSON body, replacing typed fields
+	// with the same key. A nil value sends JSON null.
+	AdditionalFields map[string]interface{} `json:"-"`
 }
 
-// EndpointDocument is the update body for the endpoint.
+// MarshalJSON encodes the document, merging in AdditionalFields.
+func (d CollectionDocument) MarshalJSON() ([]byte, error) {
+	type plain CollectionDocument
+	return marshalWithAdditional(plain(d), d.AdditionalFields)
+}
+
+// EndpointDocument is the update body for the endpoint. SubscriptionID may be
+// DefaultSubscriptionID. To send null for subscription_id or
+// gridftp_control_channel_port, set them to nil in AdditionalFields.
 type EndpointDocument struct {
 	DataType                  string   `json:"DATA_TYPE,omitempty"`
 	ContactEmail              string   `json:"contact_email,omitempty"`
@@ -76,6 +136,16 @@ type EndpointDocument struct {
 	PreferredConcurrency      *int     `json:"preferred_concurrency,omitempty"`
 	PreferredParallelism      *int     `json:"preferred_parallelism,omitempty"`
 	GridFTPControlChannelPort *int     `json:"gridftp_control_channel_port,omitempty"`
+
+	// AdditionalFields are merged into the JSON body, replacing typed fields
+	// with the same key. A nil value sends JSON null.
+	AdditionalFields map[string]interface{} `json:"-"`
+}
+
+// MarshalJSON encodes the document, merging in AdditionalFields.
+func (d EndpointDocument) MarshalJSON() ([]byte, error) {
+	type plain EndpointDocument
+	return marshalWithAdditional(plain(d), d.AdditionalFields)
 }
 
 // StorageGatewayDocument is the create/update body for a storage gateway.
@@ -92,6 +162,16 @@ type StorageGatewayDocument struct {
 	AuthenticationTimeoutMins *int              `json:"authentication_timeout_mins,omitempty"`
 	UsersAllow                []string          `json:"users_allow,omitempty"`
 	UsersDeny                 []string          `json:"users_deny,omitempty"`
+
+	// AdditionalFields are merged into the JSON body, replacing typed fields
+	// with the same key. A nil value sends JSON null.
+	AdditionalFields map[string]interface{} `json:"-"`
+}
+
+// MarshalJSON encodes the document, merging in AdditionalFields.
+func (d StorageGatewayDocument) MarshalJSON() ([]byte, error) {
+	type plain StorageGatewayDocument
+	return marshalWithAdditional(plain(d), d.AdditionalFields)
 }
 
 // GCSRoleDocument is the create body for a role. Collection is omitted for
@@ -102,6 +182,16 @@ type GCSRoleDocument struct {
 	Collection string `json:"collection,omitempty"`
 	Principal  string `json:"principal"`
 	Role       string `json:"role"`
+
+	// AdditionalFields are merged into the JSON body, replacing typed fields
+	// with the same key. A nil value sends JSON null.
+	AdditionalFields map[string]interface{} `json:"-"`
+}
+
+// MarshalJSON encodes the document, merging in AdditionalFields.
+func (d GCSRoleDocument) MarshalJSON() ([]byte, error) {
+	type plain GCSRoleDocument
+	return marshalWithAdditional(plain(d), d.AdditionalFields)
 }
 
 // UserCredentialDocument is the create/update body for a user credential.
@@ -113,4 +203,14 @@ type UserCredentialDocument struct {
 	DisplayName      string          `json:"display_name,omitempty"`
 	StorageGatewayID string          `json:"storage_gateway_id,omitempty"`
 	Policies         json.RawMessage `json:"policies,omitempty"`
+
+	// AdditionalFields are merged into the JSON body, replacing typed fields
+	// with the same key. A nil value sends JSON null.
+	AdditionalFields map[string]interface{} `json:"-"`
+}
+
+// MarshalJSON encodes the document, merging in AdditionalFields.
+func (d UserCredentialDocument) MarshalJSON() ([]byte, error) {
+	type plain UserCredentialDocument
+	return marshalWithAdditional(plain(d), d.AdditionalFields)
 }

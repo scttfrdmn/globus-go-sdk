@@ -4,6 +4,7 @@ package gcs
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -94,6 +95,38 @@ func (c *CollectionClient) unpackOne(ctx context.Context, method, path string, q
 	return env.unpack(datatype, target)
 }
 
+// unpackWithResponse performs a request and decodes the envelope. If the
+// envelope holds an object of the named DATA_TYPE it is decoded into a new T;
+// otherwise the returned object is nil and err is nil, like upstream
+// UnpackingGCSResponse, which falls back to the full response data.
+func unpackWithResponse[T any](ctx context.Context, c *CollectionClient, method, path string, query url.Values, body interface{}, datatype string) (*T, *GCSResponse, error) {
+	env, err := c.do(ctx, method, path, query, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw, ok := env.find(datatype)
+	if !ok {
+		return nil, env, nil
+	}
+	var obj T
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, env, fmt.Errorf("gcs: decode %s: %w", datatype, err)
+	}
+	return &obj, env, nil
+}
+
+// requireObject adapts a ...WithResponse result to its plain method, which
+// treats an envelope without the expected object as an error.
+func requireObject[T any](obj *T, err error, datatype string) (*T, error) {
+	if err != nil {
+		return nil, err
+	}
+	if obj == nil {
+		return nil, errNotFound(datatype)
+	}
+	return obj, nil
+}
+
 func commaJoin(q url.Values, key string, vals []string) {
 	if len(vals) > 0 {
 		q.Set(key, strings.Join(vals, ","))
@@ -125,19 +158,59 @@ func (c *CollectionClient) GetEndpoint(ctx context.Context) (*Endpoint, error) {
 }
 
 // UpdateEndpoint updates the endpoint document (PATCH /endpoint).
+//
+// GCS includes the updated endpoint in the response only when opts.Include
+// contains "endpoint"; without it UpdateEndpoint returns an error even though
+// the update was applied. Use UpdateEndpointWithResponse to update without
+// requesting the document.
 func (c *CollectionClient) UpdateEndpoint(ctx context.Context, doc *EndpointDocument, opts *UpdateEndpointOptions) (*Endpoint, error) {
+	ep, _, err := c.UpdateEndpointWithResponse(ctx, doc, opts)
+	return requireObject(ep, err, "endpoint")
+}
+
+// UpdateEndpointWithResponse is UpdateEndpoint that also returns the result
+// envelope (code, message, HTTP status). The endpoint is nil when the response
+// carries none, which is the case unless opts.Include contains "endpoint".
+func (c *CollectionClient) UpdateEndpointWithResponse(ctx context.Context, doc *EndpointDocument, opts *UpdateEndpointOptions) (*Endpoint, *GCSResponse, error) {
 	if doc == nil {
-		return nil, &core.ValidationError{Field: "doc", Message: "endpoint document is required"}
+		return nil, nil, &core.ValidationError{Field: "doc", Message: "endpoint document is required"}
 	}
 	query := url.Values{}
 	if opts != nil {
 		commaJoin(query, "include", opts.Include)
 	}
-	var ep Endpoint
-	if err := c.unpackOne(ctx, http.MethodPatch, "/endpoint", query, doc, "endpoint", &ep); err != nil {
-		return nil, err
+	return unpackWithResponse[Endpoint](ctx, c, http.MethodPatch, "/endpoint", query, doc, "endpoint")
+}
+
+// DefaultSubscriptionID is the special subscription ID "DEFAULT". Sent as the
+// endpoint's subscription ID (to SetEndpointSubscriptionID, or in
+// EndpointDocument.SubscriptionID), it tells GCS to assign the caller's
+// subscription; the caller must manage exactly one.
+const DefaultSubscriptionID = "DEFAULT"
+
+// endpointSubscriptionDocument is the PUT /endpoint/subscription_id body.
+// SubscriptionID is not omitempty: nil sends JSON null.
+type endpointSubscriptionDocument struct {
+	DataType       string  `json:"DATA_TYPE"`
+	SubscriptionID *string `json:"subscription_id"`
+}
+
+// SetEndpointSubscriptionID sets or clears the endpoint's subscription
+// (PUT /endpoint/subscription_id with an endpoint_subscription#1.0.0
+// document), as "globus gcs endpoint set-subscription-id" does.
+//
+// subscriptionID is a subscription UUID or DefaultSubscriptionID; it is sent
+// as given. nil or "" sends JSON null, which removes the subscription. Setting
+// a subscription requires being a manager of it; removing one requires being
+// a manager of the current subscription or an endpoint administrator. The
+// returned envelope's Message describes the change.
+func (c *CollectionClient) SetEndpointSubscriptionID(ctx context.Context, subscriptionID *string) (*GCSResponse, error) {
+	body := endpointSubscriptionDocument{DataType: "endpoint_subscription#1.0.0"}
+	if subscriptionID != nil && *subscriptionID != "" {
+		id := *subscriptionID
+		body.SubscriptionID = &id
 	}
-	return &ep, nil
+	return c.do(ctx, http.MethodPut, "/endpoint/subscription_id", nil, body)
 }
 
 // --- Collections ---
@@ -187,29 +260,37 @@ func (c *CollectionClient) ListCollections(ctx context.Context, options *ListCol
 
 // CreateCollection creates a collection (POST /collections).
 func (c *CollectionClient) CreateCollection(ctx context.Context, doc *CollectionDocument) (*Collection, error) {
+	col, _, err := c.CreateCollectionWithResponse(ctx, doc)
+	return requireObject(col, err, "collection")
+}
+
+// CreateCollectionWithResponse is CreateCollection that also returns the
+// result envelope (code, message, HTTP status). The collection is nil if the
+// response carries none.
+func (c *CollectionClient) CreateCollectionWithResponse(ctx context.Context, doc *CollectionDocument) (*Collection, *GCSResponse, error) {
 	if doc == nil {
-		return nil, &core.ValidationError{Field: "doc", Message: "collection document is required"}
+		return nil, nil, &core.ValidationError{Field: "doc", Message: "collection document is required"}
 	}
-	var col Collection
-	if err := c.unpackOne(ctx, http.MethodPost, "/collections", nil, doc, "collection", &col); err != nil {
-		return nil, err
-	}
-	return &col, nil
+	return unpackWithResponse[Collection](ctx, c, http.MethodPost, "/collections", nil, doc, "collection")
 }
 
 // UpdateCollection updates a collection (PATCH /collections/{id}).
 func (c *CollectionClient) UpdateCollection(ctx context.Context, collectionID string, doc *CollectionDocument) (*Collection, error) {
+	col, _, err := c.UpdateCollectionWithResponse(ctx, collectionID, doc)
+	return requireObject(col, err, "collection")
+}
+
+// UpdateCollectionWithResponse is UpdateCollection that also returns the
+// result envelope (code, message, HTTP status). The collection is nil if the
+// response carries none.
+func (c *CollectionClient) UpdateCollectionWithResponse(ctx context.Context, collectionID string, doc *CollectionDocument) (*Collection, *GCSResponse, error) {
 	if collectionID == "" {
-		return nil, &core.ValidationError{Field: "collectionID", Message: "collection ID is required"}
+		return nil, nil, &core.ValidationError{Field: "collectionID", Message: "collection ID is required"}
 	}
 	if doc == nil {
-		return nil, &core.ValidationError{Field: "doc", Message: "collection document is required"}
+		return nil, nil, &core.ValidationError{Field: "doc", Message: "collection document is required"}
 	}
-	var col Collection
-	if err := c.unpackOne(ctx, http.MethodPatch, fmt.Sprintf("/collections/%s", collectionID), nil, doc, "collection", &col); err != nil {
-		return nil, err
-	}
-	return &col, nil
+	return unpackWithResponse[Collection](ctx, c, http.MethodPatch, fmt.Sprintf("/collections/%s", collectionID), nil, doc, "collection")
 }
 
 // DeleteCollection removes a collection (DELETE /collections/{id}).
@@ -218,6 +299,16 @@ func (c *CollectionClient) DeleteCollection(ctx context.Context, collectionID st
 		return &core.ValidationError{Field: "collectionID", Message: "collection ID is required"}
 	}
 	return c.baseClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/collections/%s", collectionID), nil, nil, nil)
+}
+
+// DeleteCollectionWithResponse is DeleteCollection that returns the result
+// envelope (code, message, HTTP status). Unlike DeleteCollection it requires
+// the response body that GCS sends.
+func (c *CollectionClient) DeleteCollectionWithResponse(ctx context.Context, collectionID string) (*GCSResponse, error) {
+	if collectionID == "" {
+		return nil, &core.ValidationError{Field: "collectionID", Message: "collection ID is required"}
+	}
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/collections/%s", collectionID), nil, nil)
 }
 
 // --- Storage gateways ---
@@ -243,14 +334,18 @@ func (c *CollectionClient) GetStorageGatewayList(ctx context.Context, options *S
 
 // CreateStorageGateway creates a storage gateway (POST /storage_gateways).
 func (c *CollectionClient) CreateStorageGateway(ctx context.Context, doc *StorageGatewayDocument) (*StorageGateway, error) {
+	sg, _, err := c.CreateStorageGatewayWithResponse(ctx, doc)
+	return requireObject(sg, err, "storage_gateway")
+}
+
+// CreateStorageGatewayWithResponse is CreateStorageGateway that also returns
+// the result envelope (code, message, HTTP status). The storage gateway is nil
+// if the response carries none.
+func (c *CollectionClient) CreateStorageGatewayWithResponse(ctx context.Context, doc *StorageGatewayDocument) (*StorageGateway, *GCSResponse, error) {
 	if doc == nil {
-		return nil, &core.ValidationError{Field: "doc", Message: "storage gateway document is required"}
+		return nil, nil, &core.ValidationError{Field: "doc", Message: "storage gateway document is required"}
 	}
-	var sg StorageGateway
-	if err := c.unpackOne(ctx, http.MethodPost, "/storage_gateways", nil, doc, "storage_gateway", &sg); err != nil {
-		return nil, err
-	}
-	return &sg, nil
+	return unpackWithResponse[StorageGateway](ctx, c, http.MethodPost, "/storage_gateways", nil, doc, "storage_gateway")
 }
 
 // GetStorageGateway retrieves a storage gateway (GET /storage_gateways/{id}).
@@ -289,6 +384,16 @@ func (c *CollectionClient) DeleteStorageGateway(ctx context.Context, storageGate
 	return c.baseClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/storage_gateways/%s", storageGatewayID), nil, nil, nil)
 }
 
+// DeleteStorageGatewayWithResponse is DeleteStorageGateway that returns the
+// result envelope (code, message, HTTP status). Unlike DeleteStorageGateway it
+// requires the response body that GCS sends.
+func (c *CollectionClient) DeleteStorageGatewayWithResponse(ctx context.Context, storageGatewayID string) (*GCSResponse, error) {
+	if storageGatewayID == "" {
+		return nil, &core.ValidationError{Field: "storageGatewayID", Message: "storage gateway ID is required"}
+	}
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/storage_gateways/%s", storageGatewayID), nil, nil)
+}
+
 // --- Roles ---
 
 // GetRoleList returns a page of roles (GET /roles).
@@ -317,14 +422,17 @@ func (c *CollectionClient) GetRoleList(ctx context.Context, options *RoleListOpt
 
 // CreateRole creates a role (POST /roles).
 func (c *CollectionClient) CreateRole(ctx context.Context, doc *GCSRoleDocument) (*GCSRole, error) {
+	role, _, err := c.CreateRoleWithResponse(ctx, doc)
+	return requireObject(role, err, "role")
+}
+
+// CreateRoleWithResponse is CreateRole that also returns the result envelope
+// (code, message, HTTP status). The role is nil if the response carries none.
+func (c *CollectionClient) CreateRoleWithResponse(ctx context.Context, doc *GCSRoleDocument) (*GCSRole, *GCSResponse, error) {
 	if doc == nil {
-		return nil, &core.ValidationError{Field: "doc", Message: "role document is required"}
+		return nil, nil, &core.ValidationError{Field: "doc", Message: "role document is required"}
 	}
-	var role GCSRole
-	if err := c.unpackOne(ctx, http.MethodPost, "/roles", nil, doc, "role", &role); err != nil {
-		return nil, err
-	}
-	return &role, nil
+	return unpackWithResponse[GCSRole](ctx, c, http.MethodPost, "/roles", nil, doc, "role")
 }
 
 // GetRole retrieves a role (GET /roles/{id}).
@@ -345,6 +453,16 @@ func (c *CollectionClient) DeleteRole(ctx context.Context, roleID string) error 
 		return &core.ValidationError{Field: "roleID", Message: "role ID is required"}
 	}
 	return c.baseClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/roles/%s", roleID), nil, nil, nil)
+}
+
+// DeleteRoleWithResponse is DeleteRole that returns the result envelope (code,
+// message, HTTP status). Unlike DeleteRole it requires the response body that
+// GCS sends.
+func (c *CollectionClient) DeleteRoleWithResponse(ctx context.Context, roleID string) (*GCSResponse, error) {
+	if roleID == "" {
+		return nil, &core.ValidationError{Field: "roleID", Message: "role ID is required"}
+	}
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/roles/%s", roleID), nil, nil)
 }
 
 // --- User credentials ---
@@ -372,14 +490,18 @@ func (c *CollectionClient) GetUserCredentialList(ctx context.Context, options *U
 
 // CreateUserCredential creates a user credential (POST /user_credentials).
 func (c *CollectionClient) CreateUserCredential(ctx context.Context, doc *UserCredentialDocument) (*UserCredential, error) {
+	uc, _, err := c.CreateUserCredentialWithResponse(ctx, doc)
+	return requireObject(uc, err, "user_credential")
+}
+
+// CreateUserCredentialWithResponse is CreateUserCredential that also returns
+// the result envelope (code, message, HTTP status). The user credential is nil
+// if the response carries none.
+func (c *CollectionClient) CreateUserCredentialWithResponse(ctx context.Context, doc *UserCredentialDocument) (*UserCredential, *GCSResponse, error) {
 	if doc == nil {
-		return nil, &core.ValidationError{Field: "doc", Message: "user credential document is required"}
+		return nil, nil, &core.ValidationError{Field: "doc", Message: "user credential document is required"}
 	}
-	var uc UserCredential
-	if err := c.unpackOne(ctx, http.MethodPost, "/user_credentials", nil, doc, "user_credential", &uc); err != nil {
-		return nil, err
-	}
-	return &uc, nil
+	return unpackWithResponse[UserCredential](ctx, c, http.MethodPost, "/user_credentials", nil, doc, "user_credential")
 }
 
 // GetUserCredential retrieves a user credential (GET /user_credentials/{id}).
@@ -396,17 +518,21 @@ func (c *CollectionClient) GetUserCredential(ctx context.Context, userCredential
 
 // UpdateUserCredential updates a user credential (PATCH /user_credentials/{id}).
 func (c *CollectionClient) UpdateUserCredential(ctx context.Context, userCredentialID string, doc *UserCredentialDocument) (*UserCredential, error) {
+	uc, _, err := c.UpdateUserCredentialWithResponse(ctx, userCredentialID, doc)
+	return requireObject(uc, err, "user_credential")
+}
+
+// UpdateUserCredentialWithResponse is UpdateUserCredential that also returns
+// the result envelope (code, message, HTTP status). The user credential is nil
+// if the response carries none.
+func (c *CollectionClient) UpdateUserCredentialWithResponse(ctx context.Context, userCredentialID string, doc *UserCredentialDocument) (*UserCredential, *GCSResponse, error) {
 	if userCredentialID == "" {
-		return nil, &core.ValidationError{Field: "userCredentialID", Message: "user credential ID is required"}
+		return nil, nil, &core.ValidationError{Field: "userCredentialID", Message: "user credential ID is required"}
 	}
 	if doc == nil {
-		return nil, &core.ValidationError{Field: "doc", Message: "user credential document is required"}
+		return nil, nil, &core.ValidationError{Field: "doc", Message: "user credential document is required"}
 	}
-	var uc UserCredential
-	if err := c.unpackOne(ctx, http.MethodPatch, fmt.Sprintf("/user_credentials/%s", userCredentialID), nil, doc, "user_credential", &uc); err != nil {
-		return nil, err
-	}
-	return &uc, nil
+	return unpackWithResponse[UserCredential](ctx, c, http.MethodPatch, fmt.Sprintf("/user_credentials/%s", userCredentialID), nil, doc, "user_credential")
 }
 
 // DeleteUserCredential removes a user credential (DELETE /user_credentials/{id}).
@@ -415,6 +541,16 @@ func (c *CollectionClient) DeleteUserCredential(ctx context.Context, userCredent
 		return &core.ValidationError{Field: "userCredentialID", Message: "user credential ID is required"}
 	}
 	return c.baseClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/user_credentials/%s", userCredentialID), nil, nil, nil)
+}
+
+// DeleteUserCredentialWithResponse is DeleteUserCredential that returns the
+// result envelope (code, message, HTTP status). Unlike DeleteUserCredential it
+// requires the response body that GCS sends.
+func (c *CollectionClient) DeleteUserCredentialWithResponse(ctx context.Context, userCredentialID string) (*GCSResponse, error) {
+	if userCredentialID == "" {
+		return nil, &core.ValidationError{Field: "userCredentialID", Message: "user credential ID is required"}
+	}
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/user_credentials/%s", userCredentialID), nil, nil)
 }
 
 // Close releases resources held by the client.

@@ -80,6 +80,50 @@ one `[]Member` per action (`Accept`, `Add`, ..., `RequestJoin`; also via
 any action reported errors; a batch can partly succeed. `Member` gains
 `GroupID` (`group_id`). Closes #88.
 
+### Added — GCS endpoint subscription_id setter and missing fields (v4 module)
+
+New `gcs.CollectionClient.SetEndpointSubscriptionID(ctx, *string)` sends
+`PUT /api/endpoint/subscription_id` with an `endpoint_subscription#1.0.0`
+document, as `globus gcs endpoint set-subscription-id` does. A UUID or
+`gcs.DefaultSubscriptionID` (`"DEFAULT"`) is sent as given. nil or `""` sends
+JSON null, which clears the subscription. It returns the `GCSResponse` envelope.
+`gcs.Collection` gains `DisableAnonymousWrites`, `RequireMFA`, `UserMessage`,
+`UserMessageLink`, `SharingUsersAllow` and `SharingUsersDeny`. `gcs.Endpoint`
+gains `AllowUDT`, `ContactInfo`, `Department`, `EarliestLastAccess`,
+`GridFTPControlChannelPort`, `InfoLink`, `MaxConcurrency`,
+`PreferredConcurrency`, `MaxParallelism` and `PreferredParallelism`. All five
+request documents (`CollectionDocument`, `EndpointDocument`,
+`StorageGatewayDocument`, `GCSRoleDocument`, `UserCredentialDocument`) gain
+`AdditionalFields map[string]interface{}`, like upstream `additional_fields`.
+Its entries are merged into the JSON body and replace typed fields with the same
+key. A nil value sends an explicit null (`subscription_id`,
+`gridftp_control_channel_port`, `description`), and an empty slice sends `[]`
+(`sharing_users_allow`). It also carries unmodeled keys, e.g. a
+`user-credential create from-json` document. Documents without
+`AdditionalFields` encode exactly as before. New `...WithResponse` variants
+return the result envelope (`Code`, `Message`, `HTTPResponseCode`, `DataType`)
+next to the unpacked object: `UpdateEndpoint`, `Create`/`Update`/`DeleteCollection`,
+`Create`/`DeleteStorageGateway`, `Create`/`DeleteRole` and
+`Create`/`Update`/`DeleteUserCredential`. Their object is nil, not an error,
+when the response has none. That is the case for `UpdateEndpoint` unless
+`Include` has `"endpoint"`. The existing methods keep their signatures. New
+`gcs.ConnectorTable` (`DefaultConnectorTable`, `Lookup`, `Extend`, `Connectors`),
+`gcs.LookupConnector` and `gcs.Connector*` values port upstream's
+`ConnectorTable`. Lookup takes a connector ID, or a name in any case with
+spaces, dashes and underscores treated as the same. Closes #92.
+
+### Changed — GCS response booleans are `*bool` (v4 module)
+
+**Breaking** within the v4 line, in the EXPERIMENTAL `gcs` package. A plain
+`bool` decodes false and absent alike, and `omitempty` dropped false when the
+model was re-encoded. These response-model fields are now `*bool`:
+`Collection.PubliclyVisible`, `AllowGuests`, `HighAssurance`,
+`ForceEncryption` and `DisableVerify`; `Endpoint.Public`;
+`StorageGateway.HighAssurance` and `RequireMFA`; `UserCredential.Invalid` and
+`Provisioned`. nil means the field was absent or null. Re-encoding a decoded
+model now keeps `false`. Callers dereference after a nil check. Request
+documents are unchanged. Part of #92.
+
 ### Added — `Group.GroupType` and `Group.SubscriptionID` (v4 module)
 
 `groups.Group` now decodes `group_type` ("regular"/"plus") and
