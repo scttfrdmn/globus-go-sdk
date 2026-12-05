@@ -195,6 +195,8 @@ var Scopes = struct {
 	AuthEmail   string
 	AuthProfile string
 	AuthManage  string
+	// AuthViewIdentitySet lets /oauth2/userinfo return identity_set.
+	AuthViewIdentitySet string
 
 	// Transfer service scopes
 	TransferAll string
@@ -219,10 +221,11 @@ var Scopes = struct {
 	ComputeAll string
 }{
 	// Auth
-	AuthOpenID:  "openid",
-	AuthEmail:   "email",
-	AuthProfile: "profile",
-	AuthManage:  "urn:globus:auth:scope:auth.globus.org:manage_projects",
+	AuthOpenID:          "openid",
+	AuthEmail:           "email",
+	AuthProfile:         "profile",
+	AuthManage:          "urn:globus:auth:scope:auth.globus.org:manage_projects",
+	AuthViewIdentitySet: "urn:globus:auth:scope:auth.globus.org:view_identity_set",
 
 	// Transfer
 	TransferAll: "urn:globus:auth:scope:transfer.api.globus.org:all",

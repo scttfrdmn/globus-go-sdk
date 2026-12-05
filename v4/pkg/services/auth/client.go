@@ -40,7 +40,9 @@ func NewClient(ctx context.Context, config *core.Config) (*Client, error) {
 	}, nil
 }
 
-// GetUserInfo retrieves user information (requires openid scope)
+// GetUserInfo retrieves user information (requires openid scope). The linked
+// identities in UserInfo.IdentitySet are returned only when the token also has
+// the view_identity_set scope (core.Scopes.AuthViewIdentitySet).
 // v4: Context is always first parameter
 func (c *Client) GetUserInfo(ctx context.Context) (*UserInfo, error) {
 	var userInfo UserInfo

@@ -4,7 +4,9 @@ package auth
 
 import "time"
 
-// UserInfo represents user information from the /oauth2/userinfo endpoint
+// UserInfo represents user information from the /oauth2/userinfo endpoint.
+// The top-level fields describe the primary identity; which ones are present
+// depends on the scopes the token carries (profile, email).
 type UserInfo struct {
 	Sub               string `json:"sub"`
 	Email             string `json:"email,omitempty"`
@@ -12,6 +14,40 @@ type UserInfo struct {
 	Name              string `json:"name,omitempty"`
 	PreferredUsername string `json:"preferred_username,omitempty"`
 	Organization      string `json:"organization,omitempty"`
+	// IdentityProvider is the UUID of the primary identity's identity provider.
+	IdentityProvider string `json:"identity_provider,omitempty"`
+	// IdentityProviderDisplayName is that provider's display name (e.g.
+	// "Globus ID").
+	IdentityProviderDisplayName string `json:"identity_provider_display_name,omitempty"`
+	// LastAuthentication is the Unix time the primary identity last
+	// authenticated; 0 when Auth reports null.
+	LastAuthentication int64 `json:"last_authentication,omitempty"`
+	// IdentitySet lists every identity linked to the primary identity,
+	// including the primary itself. Auth returns it only when the token has the
+	// view_identity_set scope (core.Scopes.AuthViewIdentitySet), so it is nil
+	// otherwise. Python globus-cli's `whoami --linked-identities` and
+	// `session update --all` read it.
+	IdentitySet []UserInfoIdentity `json:"identity_set,omitempty"`
+}
+
+// UserInfoIdentity is one linked identity in UserInfo.IdentitySet. Unlike
+// Identity (from GetIdentities), its ID field is "sub", as in OIDC claims.
+type UserInfoIdentity struct {
+	// Sub is the identity's UUID.
+	Sub      string `json:"sub"`
+	Username string `json:"username"`
+	Name     string `json:"name,omitempty"`
+	Email    string `json:"email,omitempty"`
+	// IdentityProvider is the UUID of the identity's identity provider.
+	IdentityProvider string `json:"identity_provider,omitempty"`
+	// IdentityProviderDisplayName is that provider's display name.
+	IdentityProviderDisplayName string `json:"identity_provider_display_name,omitempty"`
+	Organization                string `json:"organization,omitempty"`
+	// Status is the identity's status (e.g. "used"), when Auth includes it.
+	Status string `json:"status,omitempty"`
+	// LastAuthentication is the Unix time the identity last authenticated; 0
+	// when Auth reports null.
+	LastAuthentication int64 `json:"last_authentication,omitempty"`
 }
 
 // TokenIntrospection represents the result of token introspection
