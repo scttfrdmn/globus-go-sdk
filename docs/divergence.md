@@ -185,7 +185,11 @@ client. Notable structure choices vs Python globus-sdk 4.8.1:
   the login clients (`AuthLoginClient` / `ConfidentialAppAuthClient` /
   `NativeAppAuthClient`) for oauth2 grants, introspect/revoke, dependent tokens,
   and child/native-app client creation. The Go SDK folds all of these onto one
-  `auth.Client`, so management and grant methods coexist.
+  `auth.Client`, so management and grant methods coexist. The constructor
+  picks the role: `NewClient` with `authorizers.NewBasicAuthAuthorizer` is a
+  `ConfidentialAppAuthClient` (no Scopes needed), and
+  `NewNativeAppClient(ctx, clientID, cfg)` is a `NativeAppAuthClient` (no
+  Authorization header; `RevokeToken` sends `client_id`).
 - **Go-only extensions kept.** `StartDeviceAuthorization` /
   `PollDeviceAuthorization` / `WaitForDeviceAuthorization` (RFC 8628 device flow,
   `POST /oauth2/device/code`) and `GetAuthorizationURL` have no method on the

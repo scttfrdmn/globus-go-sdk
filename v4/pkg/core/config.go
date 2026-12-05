@@ -21,7 +21,9 @@ type Config struct {
 	Authorizer Authorizer
 
 	// Scopes are the explicitly required OAuth2 scopes for this client
-	// v4 requires explicit scope specification for security
+	// v4 requires explicit scope specification for security, except when
+	// Authorizer is a ClientAuthorizer: client-authenticated calls such as
+	// token introspection and revocation request no scope.
 	Scopes []string
 
 	// HTTPClient is the HTTP client to use for requests
@@ -98,8 +100,9 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	// In v4, scopes must be explicitly specified
-	if len(c.Scopes) == 0 {
+	// In v4, scopes must be explicitly specified, unless the authorizer
+	// authenticates the client itself (no token, so no scope).
+	if _, isClient := c.Authorizer.(ClientAuthorizer); len(c.Scopes) == 0 && !isClient {
 		return &ValidationError{
 			Field:   "Scopes",
 			Message: "explicit scopes are required in v4 for security",
@@ -142,12 +145,27 @@ func (c *Config) WithDefaults() *Config {
 // It is the primary abstraction for credential management in v4, mirroring
 // the Python SDK's globus_sdk.authorizers module.
 type Authorizer interface {
-	// GetAuthorizationHeader returns the full Authorization header value (e.g. "Bearer <token>")
+	// GetAuthorizationHeader returns the full Authorization header value (e.g. "Bearer <token>").
+	// An empty value with a nil error means "send no Authorization header",
+	// like the Python SDK's NullAuthorizer.
 	GetAuthorizationHeader(ctx context.Context) (string, error)
 
 	// HandleMissingAuthorization is called when the server returns 401.
 	// Returns true if the authorizer believes a retry may succeed (e.g. after a refresh).
 	HandleMissingAuthorization(ctx context.Context) bool
+}
+
+// ClientAuthorizer is an Authorizer that authenticates or identifies an OAuth2
+// client rather than presenting an access token: HTTP Basic
+// client_id:client_secret for a confidential client, or no credential at all
+// for a native (public) one. Globus Auth's client-authenticated endpoints
+// (token, introspect, revoke) request no scope, so Config.Validate does not
+// require Scopes when Config.Authorizer implements this interface.
+type ClientAuthorizer interface {
+	Authorizer
+
+	// ClientID returns the ID of the OAuth2 client the authorizer represents.
+	ClientID() string
 }
 
 // TokenProvider is an interface for providing access tokens
@@ -195,6 +213,8 @@ var Scopes = struct {
 	AuthEmail   string
 	AuthProfile string
 	AuthManage  string
+	// AuthViewIdentitySet lets /oauth2/userinfo return identity_set.
+	AuthViewIdentitySet string
 
 	// Transfer service scopes
 	TransferAll string
@@ -219,10 +239,11 @@ var Scopes = struct {
 	ComputeAll string
 }{
 	// Auth
-	AuthOpenID:  "openid",
-	AuthEmail:   "email",
-	AuthProfile: "profile",
-	AuthManage:  "urn:globus:auth:scope:auth.globus.org:manage_projects",
+	AuthOpenID:          "openid",
+	AuthEmail:           "email",
+	AuthProfile:         "profile",
+	AuthManage:          "urn:globus:auth:scope:auth.globus.org:manage_projects",
+	AuthViewIdentitySet: "urn:globus:auth:scope:auth.globus.org:view_identity_set",
 
 	// Transfer
 	TransferAll: "urn:globus:auth:scope:transfer.api.globus.org:all",

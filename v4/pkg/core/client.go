@@ -113,7 +113,9 @@ func (c *Client) doRequestURL(ctx context.Context, method, reqURL string, body i
 					Err:       authErr,
 				}
 			}
-			req.Header.Set("Authorization", authHeader)
+			if authHeader != "" {
+				req.Header.Set("Authorization", authHeader)
+			}
 		} else {
 			req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.config.AccessToken))
 		}

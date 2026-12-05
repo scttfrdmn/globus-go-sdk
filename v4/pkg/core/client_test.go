@@ -188,6 +188,33 @@ func TestDoRequestNoAuth(t *testing.T) {
 	}
 }
 
+// TestEmptyAuthorizerHeaderOmitted verifies that an authorizer returning ""
+// (a native client's, like upstream NullAuthorizer) sends no Authorization
+// header rather than an empty one.
+func TestEmptyAuthorizerHeaderOmitted(t *testing.T) {
+	present := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, present = r.Header["Authorization"]
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(&Config{
+		Authorizer:  &mockClientAuthorizer{},
+		BaseURL:     server.URL,
+		RetryConfig: &RetryConfig{MaxRetries: 0},
+	})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	if err := client.DoRequest(context.Background(), http.MethodGet, "/x", nil, nil, nil); err != nil {
+		t.Fatalf("DoRequest() error = %v", err)
+	}
+	if present {
+		t.Error("Authorization header sent, want none for an empty authorizer header")
+	}
+}
+
 // TestClientCloseNilConfig tests Close with nil config edge case
 func TestClientCloseNilConfig(t *testing.T) {
 	// This test ensures Close handles edge cases gracefully

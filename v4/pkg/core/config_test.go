@@ -24,6 +24,11 @@ func (m *mockAuthorizer) HandleMissingAuthorization(_ context.Context) bool {
 	return false
 }
 
+// mockClientAuthorizer is a test ClientAuthorizer (e.g. HTTP Basic).
+type mockClientAuthorizer struct{ mockAuthorizer }
+
+func (m *mockClientAuthorizer) ClientID() string { return "client-id" }
+
 func TestConfigValidate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -49,6 +54,24 @@ func TestConfigValidate(t *testing.T) {
 			name:    "invalid: no scopes",
 			config:  &Config{AccessToken: "tok"},
 			wantErr: true,
+		},
+		{
+			name:    "invalid: token authorizer without scopes",
+			config:  &Config{Authorizer: &mockAuthorizer{header: "Bearer x"}},
+			wantErr: true,
+		},
+		{
+			// Issue #87: client-authenticated calls request no scope.
+			name:    "valid: client authorizer without scopes",
+			config:  &Config{Authorizer: &mockClientAuthorizer{mockAuthorizer{header: "Basic x"}}},
+			wantErr: false,
+		},
+		{
+			// AccessToken is ignored when Authorizer is set, so the
+			// client authorizer governs.
+			name:    "valid: client authorizer with unused access token",
+			config:  &Config{AccessToken: "tok", Authorizer: &mockClientAuthorizer{}},
+			wantErr: false,
 		},
 	}
 
