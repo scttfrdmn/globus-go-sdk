@@ -5,6 +5,7 @@ package authorizers_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -83,6 +84,75 @@ func TestRefreshTokenAuthorizer(t *testing.T) {
 	})
 }
 
+// invalidGrantServer is a token endpoint that rejects every request with an
+// OAuth2 invalid_grant error.
+func invalidGrantServer(t *testing.T, body string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v2/oauth2/token", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// requireInvalidGrant asserts err is, or wraps, the token endpoint's
+// invalid_grant response as a *core.APIError.
+func requireInvalidGrant(t *testing.T, err error, body string) {
+	t.Helper()
+	var apiErr *core.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.Equal(t, "invalid_grant", apiErr.Code)
+	assert.Equal(t, body, string(apiErr.RawBody))
+	assert.Equal(t, "invalid_grant", apiErr.Details["error"])
+	require.NotNil(t, apiErr.HTTPResponse)
+	assert.Equal(t, "/v2/oauth2/token", apiErr.HTTPResponse.Request.URL.Path)
+	assert.Equal(t, "application/json", apiErr.HTTPResponse.Header.Get("Content-Type"))
+}
+
+// TestRefreshTokenAuthorizerInvalidGrant verifies a rejected refresh returns
+// the token endpoint's response as a *core.APIError, as Python raises
+// AuthAPIError, both from the authorizer and through a core.Client, which
+// wraps it in a get_auth_header *core.NetworkError (issue #100).
+func TestRefreshTokenAuthorizerInvalidGrant(t *testing.T) {
+	const body = `{"error": "invalid_grant"}`
+	authServer := invalidGrantServer(t, body)
+	newAuthorizer := func() *authorizers.RefreshTokenAuthorizer {
+		return authorizers.NewRefreshTokenAuthorizer("revoked-refresh-tok", "client-id", "",
+			authorizers.WithAuthBaseURL(authServer.URL),
+			authorizers.WithHTTPClient(authServer.Client()),
+		)
+	}
+
+	t.Run("GetAuthorizationHeader", func(t *testing.T) {
+		_, err := newAuthorizer().GetAuthorizationHeader(context.Background())
+		requireInvalidGrant(t, err, body)
+	})
+
+	t.Run("through core.Client", func(t *testing.T) {
+		resourceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Error("resource server called despite the failed refresh")
+		}))
+		defer resourceServer.Close()
+
+		client, err := core.NewClient(&core.Config{
+			Authorizer: newAuthorizer(),
+			Scopes:     []string{"urn:globus:auth:scope:transfer.api.globus.org:all"},
+			BaseURL:    resourceServer.URL,
+		})
+		require.NoError(t, err)
+
+		err = client.DoRequest(context.Background(), http.MethodGet, "/task_list", nil, nil, nil)
+		var netErr *core.NetworkError
+		require.ErrorAs(t, err, &netErr)
+		assert.Equal(t, "get_auth_header", netErr.Operation)
+		requireInvalidGrant(t, err, body)
+	})
+}
+
 func TestClientCredentialsAuthorizer(t *testing.T) {
 	ctx := context.Background()
 
@@ -142,6 +212,18 @@ func TestClientCredentialsAuthorizer(t *testing.T) {
 		ok := a.HandleMissingAuthorization(ctx)
 		assert.True(t, ok)
 		assert.Equal(t, 2, callCount)
+	})
+
+	t.Run("token endpoint error is an APIError", func(t *testing.T) {
+		const body = `{"error": "invalid_grant"}`
+		server := invalidGrantServer(t, body)
+		a := authorizers.NewClientCredentialsAuthorizer(
+			"id", "secret", nil,
+			authorizers.WithClientCredentialsAuthBaseURL(server.URL),
+			authorizers.WithClientCredentialsHTTPClient(server.Client()),
+		)
+		_, err := a.GetAuthorizationHeader(ctx)
+		requireInvalidGrant(t, err, body)
 	})
 }
 

@@ -5,6 +5,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -310,6 +311,129 @@ func TestDoRequestRetryRewindsBody(t *testing.T) {
 	}
 	if len(bodies) != 2 || bodies[0] != `{"a":"b"}` || bodies[1] != `{"a":"b"}` {
 		t.Errorf("bodies = %q, want the JSON body on both attempts", bodies)
+	}
+}
+
+// TestAPIErrorKeepsRawBody verifies an error response whose document has a
+// "message" keeps its body byte for byte in RawBody, so the server's key order
+// and formatting survive, through both DoRequest and DoRawRequest (issue #100).
+func TestAPIErrorKeepsRawBody(t *testing.T) {
+	// Keys deliberately out of alphabetical order, with the server's spacing.
+	const body = `{"resource": "/endpoint/abc", "message": "No such endpoint", "code": "ClientError.NotFound", "request_id": "r1"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Globus-Request-ID", "r1")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+
+	client := newRawTestClient(t, server.URL, fastRetry(0))
+	check := func(t *testing.T, err error) {
+		t.Helper()
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) {
+			t.Fatalf("error = %v, want *APIError", err)
+		}
+		if string(apiErr.RawBody) != body {
+			t.Errorf("RawBody = %q, want the body as sent", apiErr.RawBody)
+		}
+		if apiErr.Message != "No such endpoint" || apiErr.Code != "ClientError.NotFound" {
+			t.Errorf("Message, Code = %q, %q, want the parsed fields", apiErr.Message, apiErr.Code)
+		}
+		if apiErr.Details["resource"] != "/endpoint/abc" {
+			t.Errorf("Details = %v, want the parsed document", apiErr.Details)
+		}
+	}
+
+	t.Run("DoRequest", func(t *testing.T) {
+		var result map[string]interface{}
+		check(t, client.DoRequest(context.Background(), http.MethodGet, "/endpoint/abc", nil, nil, &result))
+	})
+	t.Run("DoRawRequest", func(t *testing.T) {
+		_, err := client.DoRawRequest(context.Background(), &RawRequest{Path: "/endpoint/abc"})
+		check(t, err)
+	})
+}
+
+// TestDoRequestExhaustedRetriesReturnAPIError verifies a retryable status that
+// persists through every attempt comes back as the *APIError of the last
+// response, with its status, code and request ID, as Python raises the API
+// error from the last response (issue #100).
+func TestDoRequestExhaustedRetriesReturnAPIError(t *testing.T) {
+	statuses := []int{http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusInternalServerError}
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status := statuses[attempts%len(statuses)]
+		attempts++
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Globus-Request-ID", fmt.Sprintf("req-%d", attempts))
+		w.WriteHeader(status)
+		fmt.Fprintf(w, `{"code": "ServerError.%d", "message": "attempt %d"}`, status, attempts)
+	}))
+	defer server.Close()
+
+	retry := fastRetry(2)
+	retry.RetryableStatusCodes = statuses
+	client := newRawTestClient(t, server.URL, retry)
+
+	err := client.DoRequest(context.Background(), http.MethodGet, "/thing", nil, nil, nil)
+	if attempts != 3 {
+		t.Errorf("attempts = %d, want 3 (1 + 2 retries)", attempts)
+	}
+	var netErr *NetworkError
+	if errors.As(err, &netErr) {
+		t.Fatalf("error = %v, want an *APIError, not a *NetworkError", err)
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error = %v, want *APIError", err)
+	}
+	if apiErr.StatusCode != http.StatusInternalServerError {
+		t.Errorf("StatusCode = %d, want 500 from the last attempt", apiErr.StatusCode)
+	}
+	if apiErr.RequestID != "req-3" {
+		t.Errorf("RequestID = %q, want req-3", apiErr.RequestID)
+	}
+	if apiErr.Code != "ServerError.500" || apiErr.Message != "attempt 3" {
+		t.Errorf("Code, Message = %q, %q, want the last response's", apiErr.Code, apiErr.Message)
+	}
+	if want := `{"code": "ServerError.500", "message": "attempt 3"}`; string(apiErr.RawBody) != want {
+		t.Errorf("RawBody = %q, want %q", apiErr.RawBody, want)
+	}
+}
+
+// TestDoRequestTransportFailureIsNetworkError verifies a transport error that
+// persists through every attempt is still an "attempts exhausted"
+// *NetworkError wrapping that error.
+func TestDoRequestTransportFailureIsNetworkError(t *testing.T) {
+	dialErr := errors.New("connection refused")
+	attempts := 0
+	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		return nil, dialErr
+	})
+	client, err := NewClient(&Config{
+		AccessToken: "test-token",
+		Scopes:      []string{"test-scope"},
+		BaseURL:     "https://example.invalid",
+		HTTPClient:  &http.Client{Transport: transport},
+		RetryConfig: fastRetry(1),
+	})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+
+	err = client.DoRequest(context.Background(), http.MethodGet, "/thing", nil, nil, nil)
+	var netErr *NetworkError
+	if !errors.As(err, &netErr) || netErr.Operation != "http_request" {
+		t.Fatalf("error = %v, want an http_request *NetworkError", err)
+	}
+	if !errors.Is(err, dialErr) {
+		t.Errorf("error = %v, want it to wrap the transport error", err)
+	}
+	if attempts != 2 {
+		t.Errorf("attempts = %d, want 2", attempts)
 	}
 }
 

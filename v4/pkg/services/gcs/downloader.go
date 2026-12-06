@@ -93,10 +93,17 @@ func (d *Downloader) ReadFile(ctx context.Context, fileURI string) ([]byte, erro
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, _ := io.ReadAll(resp.Body)
+		excerpt := body
+		if len(excerpt) > 4096 {
+			excerpt = excerpt[:4096]
+		}
 		return nil, &core.APIError{
-			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("gcs downloader: server returned %d: %s", resp.StatusCode, string(body)),
+			StatusCode:   resp.StatusCode,
+			Message:      fmt.Sprintf("gcs downloader: server returned %d: %s", resp.StatusCode, string(excerpt)),
+			RequestID:    resp.Header.Get("X-Globus-Request-ID"),
+			HTTPResponse: resp,
+			RawBody:      body,
 		}
 	}
 

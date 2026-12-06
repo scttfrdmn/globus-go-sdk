@@ -50,6 +50,13 @@ func NewClient(config *Config) (*Client, error) {
 // DoRequest performs an HTTP request with context, retry logic, and error handling
 // This is the core method used by all service clients. The endpoint is joined onto
 // the configured base URL.
+//
+// A status outside 200-299 returns an *APIError built from the response, with
+// the body in RawBody. That includes a retryable status (e.g. 503) that
+// persists through the last attempt: the error is the last response's, as in
+// Python. A transport failure on the last attempt returns a *NetworkError, and
+// an authorizer failure a *NetworkError with Operation "get_auth_header" that
+// wraps the authorizer's error.
 func (c *Client) DoRequest(ctx context.Context, method, endpoint string, query url.Values, body interface{}, result interface{}) error {
 	return c.DoRequestURL(ctx, method, c.buildURL(endpoint, query), body, result)
 }
@@ -168,19 +175,19 @@ func (c *Client) setAuthorization(ctx context.Context, req *http.Request) error 
 }
 
 // doWithRetry performs an HTTP request with the client's HTTP client and retry
-// policy. A retryable status that persists through the last attempt is reported
-// as an "attempts exhausted" NetworkError.
+// policy. A retryable status that persists through the last attempt is returned
+// as that response, so the caller reports it as an *APIError, as Python does.
 func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return c.send(ctx, c.config.HTTPClient, req, c.config.RetryConfig.MaxRetries, false)
+	return c.send(ctx, c.config.HTTPClient, req, c.config.RetryConfig.MaxRetries)
 }
 
 // send performs req with httpClient, retrying up to maxRetries times on
 // transport errors and on the configured retryable status codes, with
 // exponential backoff. Each retry rewinds the request body with req.GetBody,
-// since the previous attempt consumed it. When keepLast is true, a retryable
-// status on the final attempt is returned as the response instead of being
-// turned into an "attempts exhausted" NetworkError.
-func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Request, maxRetries int, keepLast bool) (*http.Response, error) {
+// since the previous attempt consumed it. As in Python's RequestsTransport, the
+// final attempt's response is returned whatever its status; only a transport
+// error on the final attempt becomes an "attempts exhausted" NetworkError.
+func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Request, maxRetries int) (*http.Response, error) {
 	retryConfig := c.config.RetryConfig
 	var lastErr error
 
@@ -210,8 +217,8 @@ func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Re
 		// Make the request
 		resp, err := httpClient.Do(req)
 
-		// If no error and status is not retryable (or this is the last
-		// attempt and the caller wants the final response), return it.
+		// If no error and status is not retryable, or this is the last
+		// attempt, return the response.
 		if err == nil {
 			shouldRetry := false
 			for _, code := range retryConfig.RetryableStatusCodes {
@@ -220,12 +227,11 @@ func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Re
 					break
 				}
 			}
-			if !shouldRetry || (keepLast && attempt == maxRetries) {
+			if !shouldRetry || attempt == maxRetries {
 				return resp, nil
 			}
-			// Close response body for retryable errors
+			// Close the body of a response that will be retried.
 			resp.Body.Close()
-			lastErr = fmt.Errorf("retryable HTTP status: %d", resp.StatusCode)
 		} else {
 			lastErr = err
 		}
@@ -246,7 +252,7 @@ func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Re
 		}
 	}
 
-	// All retries exhausted
+	// All retries exhausted, the last with a transport error.
 	return nil, &NetworkError{
 		Operation: "http_request",
 		Message:   fmt.Sprintf("all %d retry attempts exhausted", maxRetries),

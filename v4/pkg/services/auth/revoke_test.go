@@ -167,6 +167,28 @@ func TestNativeAppClient_RefreshTokenSendsNoAuthorization(t *testing.T) {
 	assert.Equal(t, "at", tok.AccessToken)
 }
 
+// TestRefreshToken_InvalidGrant checks that a rejected refresh comes back as
+// the token endpoint's *core.APIError, with the OAuth2 error as Code and the
+// body kept verbatim, as upstream raises AuthAPIError (issue #100).
+func TestRefreshToken_InvalidGrant(t *testing.T) {
+	const body = `{"error": "invalid_grant"}`
+	server := testhelpers.NewMockServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, body)
+	})
+	client, err := auth.NewNativeAppClient(context.Background(), "native-client-id", clientOnlyConfig(server.URL))
+	require.NoError(t, err)
+	defer client.Close()
+
+	_, err = client.RefreshToken(context.Background(), "revoked", "native-client-id", "")
+	var apiErr *core.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.Equal(t, "invalid_grant", apiErr.Code)
+	assert.Equal(t, body, string(apiErr.RawBody))
+}
+
 func TestNewNativeAppClient_Validation(t *testing.T) {
 	ctx := context.Background()
 

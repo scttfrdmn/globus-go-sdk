@@ -32,8 +32,18 @@ type APIError struct {
 	// Notes contains additional context or suggestions
 	Notes []string `json:"notes,omitempty"`
 
-	// HTTPResponse is the original HTTP response
+	// HTTPResponse is the original HTTP response. Its Body has already been
+	// read; the bytes are in RawBody.
 	HTTPResponse *http.Response `json:"-"`
+
+	// RawBody is the response body exactly as the server sent it, the
+	// counterpart of Python's GlobusAPIError.binary_content (text and
+	// raw_json are read from it). It is set for every error built from a
+	// response, whether or not the body is JSON and whether or not Message
+	// was replaced by the document's "message", so a caller can re-print the
+	// server's document with its key order intact. Details holds the same
+	// document parsed into a map, which does not keep key order.
+	RawBody []byte `json:"-"`
 }
 
 // Error implements the error interface
@@ -74,12 +84,18 @@ func (e *APIError) IsServerError() bool {
 // produce it); NewAPIError parses that string for structured fields rather than
 // re-reading resp.Body, which by this point is drained. See issue #63: the old
 // code decoded resp.Body a second time, always hit io.EOF, and left Details nil.
+// The body is kept byte for byte in RawBody.
+//
+// Code is the document's "code", else that of its first "errors" entry, else
+// its OAuth2 "error" (RFC 6749 section 5.2, e.g. "invalid_grant" from the
+// token endpoint).
 func NewAPIError(resp *http.Response, message string) *APIError {
 	apiErr := &APIError{
 		StatusCode:   resp.StatusCode,
 		Message:      message,
 		RequestID:    resp.Header.Get("X-Globus-Request-ID"),
 		HTTPResponse: resp,
+		RawBody:      []byte(message),
 	}
 
 	// Parse the body (passed in as message) for structured error fields.
@@ -107,6 +123,13 @@ func NewAPIError(resp *http.Response, message string) *APIError {
 			}
 			if msg, ok := sub["message"].(string); ok && msg != "" && apiErr.Message == message {
 				apiErr.Message = msg
+			}
+		}
+
+		// OAuth2 token endpoint errors carry their code as "error".
+		if apiErr.Code == "" {
+			if code, ok := errorBody["error"].(string); ok {
+				apiErr.Code = code
 			}
 		}
 
