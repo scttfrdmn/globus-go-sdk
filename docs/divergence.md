@@ -550,3 +550,28 @@ tokens stored. Go keeps going: every token is removed locally even if revoking
 it failed, and all failures come back as one joined error, so a logout always
 clears local credentials. The revoke target is `AppConfig.AuthBaseURL` (default
 `https://auth.globus.org`), with `AppConfig.HTTPClient` overridable.
+
+## Core: `DoRawRequest` instead of `BaseClient.request`
+
+Upstream's `BaseClient.request(method, path, *, query_params, data, headers,
+encoding, allow_redirects, stream)` returns a `GlobusHTTPResponse` or raises
+`GlobusAPIError`. Go's `core.Client.DoRawRequest(ctx, *RawRequest)` takes an
+options struct and returns a `*RawResponse` (`StatusCode`, `Header`,
+`Body []byte`). The behavior matches: 200–399 is success, redirects are
+followed unless `NoRedirects` is set (upstream `allow_redirects=False`), caller
+headers override the defaults, and the Authorization header always comes from
+the client's authorizer. The differences:
+
+- The body is always raw (`io.Reader`). There is no `encoding` step that turns
+  a dict into JSON or a form; `DoRequest` does that. A reader that is not
+  already in memory is buffered before sending. There is no `stream`: the
+  response body is read in full.
+- A `Path` that is a full `https://` URL is joined onto the base URL rather than
+  used as-is. `DoRequestURL` takes a full URL.
+- On an error status Go returns the `RawResponse` alongside the `*APIError`, and
+  `AllowErrors` returns a nil error instead: the per-request form of the
+  Python CLI's `globus api --allow-errors`. `NoRetry` is the per-request form of
+  setting `retry_config.max_retries = 0` (`--no-retry`).
+- A retryable status that persists through the last attempt is returned as
+  that response, as upstream does. `DoRequest` still reports it as an "attempts
+  exhausted" `NetworkError`.
