@@ -1681,6 +1681,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#core-dorawrequest-instead-of-baseclientrequest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Core: DoRawRequest instead of BaseClient.request
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2232,6 +2243,30 @@ tokens stored. Go keeps going: every token is removed locally even if revoking
 it failed, and all failures come back as one joined error, so a logout always
 clears local credentials. The revoke target is <code>AppConfig.AuthBaseURL</code> (default
 <code>https://auth.globus.org</code>), with <code>AppConfig.HTTPClient</code> overridable.</p>
+<h2 id="core-dorawrequest-instead-of-baseclientrequest">Core: <code>DoRawRequest</code> instead of <code>BaseClient.request</code><a class="headerlink" href="#core-dorawrequest-instead-of-baseclientrequest" title="Permanent link">&para;</a></h2>
+<p>Upstream's <code>BaseClient.request(method, path, *, query_params, data, headers,
+encoding, allow_redirects, stream)</code> returns a <code>GlobusHTTPResponse</code> or raises
+<code>GlobusAPIError</code>. Go's <code>core.Client.DoRawRequest(ctx, *RawRequest)</code> takes an
+options struct and returns a <code>*RawResponse</code> (<code>StatusCode</code>, <code>Header</code>,
+<code>Body []byte</code>). The behavior matches: 200–399 is success, redirects are
+followed unless <code>NoRedirects</code> is set (upstream <code>allow_redirects=False</code>), caller
+headers override the defaults, and the Authorization header always comes from
+the client's authorizer. The differences:</p>
+<ul>
+<li>The body is always raw (<code>io.Reader</code>). There is no <code>encoding</code> step that turns
+  a dict into JSON or a form; <code>DoRequest</code> does that. A reader that is not
+  already in memory is buffered before sending. There is no <code>stream</code>: the
+  response body is read in full.</li>
+<li>A <code>Path</code> that is a full <code>https://</code> URL is joined onto the base URL rather than
+  used as-is. <code>DoRequestURL</code> takes a full URL.</li>
+<li>On an error status Go returns the <code>RawResponse</code> alongside the <code>*APIError</code>, and
+  <code>AllowErrors</code> returns a nil error instead: the per-request form of the
+  Python CLI's <code>globus api --allow-errors</code>. <code>NoRetry</code> is the per-request form of
+  setting <code>retry_config.max_retries = 0</code> (<code>--no-retry</code>).</li>
+<li>A retryable status that persists through the last attempt is returned as
+  that response, as upstream does. <code>DoRequest</code> still reports it as an "attempts
+  exhausted" <code>NetworkError</code>.</li>
+</ul>
 
 
 
@@ -2254,7 +2289,7 @@ clears local credentials. The revoke target is <code>AppConfig.AuthBaseURL</code
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 5, 2026 21:23:47 UTC">December 5, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 6, 2026 17:03:46 UTC">December 6, 2026</span>
   </span>
 
     
