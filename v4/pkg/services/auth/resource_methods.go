@@ -224,7 +224,10 @@ func (c *Client) UpdateClient(ctx context.Context, clientID string, update *Clie
 	return &result.Client, nil
 }
 
-// DeleteClient deletes a client (DELETE /api/clients/{id}).
+// DeleteClient deletes a client (DELETE /api/clients/{id}). A client may
+// delete itself: a native app instance can authenticate as itself with
+// authorizers.NewBasicAuthAuthorizer(instanceID, secret), as globus-cli does
+// to delete its templated client.
 func (c *Client) DeleteClient(ctx context.Context, clientID string) error {
 	if clientID == "" {
 		return &core.ValidationError{Field: "clientID", Message: "client ID is required"}
@@ -455,19 +458,44 @@ func (c *Client) CreateChildClient(ctx context.Context, req *ChildClientCreate) 
 }
 
 // CreateNativeAppInstance creates a native app instance from a template
-// (POST /api/clients).
+// (POST /api/clients) and returns only the new client. It discards the new
+// client's secret; use CreateNativeAppInstanceWithCredential to get it.
 func (c *Client) CreateNativeAppInstance(ctx context.Context, templateID, name string) (*AuthClientInfo, error) {
+	inst, err := c.CreateNativeAppInstanceWithCredential(ctx, templateID, name)
+	if err != nil {
+		return nil, err
+	}
+	return &inst.Client, nil
+}
+
+// CreateNativeAppInstanceWithCredential creates a native app instance, a
+// confidential client templated from the native app templateID
+// (POST /v2/api/clients with {"client": {"name": name, "template_id":
+// templateID}}), like upstream NativeAppAuthClient.create_native_app_instance.
+// Make the call from a client built with NewNativeAppClient(ctx, templateID,
+// cfg): as upstream, the request carries no Authorization header and no
+// client_id.
+//
+// The result holds the new client and the credential Auth created for it.
+// Credential.Secret is returned only here, so store it. To act as the
+// instance, for example to DeleteClient it, build a client with NewClient and
+// authorizers.NewBasicAuthAuthorizer(inst.Credential.Client,
+// *inst.Credential.Secret); that config needs no Scopes.
+func (c *Client) CreateNativeAppInstanceWithCredential(ctx context.Context, templateID, name string) (*NativeAppInstance, error) {
 	if templateID == "" {
 		return nil, &core.ValidationError{Field: "templateID", Message: "template ID is required"}
 	}
 	body := map[string]interface{}{"client": map[string]string{"name": name, "template_id": templateID}}
 	var result struct {
-		Client AuthClientInfo `json:"client"`
+		Client   AuthClientInfo `json:"client"`
+		Included struct {
+			ClientCredential *Credential `json:"client_credential"`
+		} `json:"included"`
 	}
 	if err := c.baseClient.DoRequest(ctx, http.MethodPost, "/api/clients", nil, body, &result); err != nil {
 		return nil, err
 	}
-	return &result.Client, nil
+	return &NativeAppInstance{Client: result.Client, Credential: result.Included.ClientCredential}, nil
 }
 
 // GetOpenIDConfiguration fetches the OIDC discovery document
