@@ -10,6 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — CreateNativeAppInstance returns the new client's credential (v4 module)
+
+`auth.Client.CreateNativeAppInstance` decoded only `client` from the
+`POST /v2/api/clients` response and dropped `included.client_credential`, the
+new instance's only copy of its secret, so callers could not authenticate as
+the client they had just created. New
+`CreateNativeAppInstanceWithCredential(ctx, templateID, name)` returns a
+`*NativeAppInstance` with both: `NativeAppInstance.Client` (the
+`AuthClientInfo`) and `NativeAppInstance.Credential` (a `*Credential` with the
+credential ID, name, client ID and `Secret`; nil if the response has none).
+`CreateNativeAppInstance` keeps its signature and now delegates to it. As with
+upstream `NativeAppAuthClient.create_native_app_instance`, the call works from
+an `auth.NewNativeAppClient` client, which sends no Authorization header. An
+instance can then delete itself with `DeleteClient` from a client built with
+`authorizers.NewBasicAuthAuthorizer(id, secret)` and no Scopes, as globus-cli
+does on logout with `--delete-client`. Additive. Closes #98.
+
 ### Added — `core.Client` raw requests (v4 module)
 
 `core.Client.DoRawRequest(ctx, *RawRequest) (*RawResponse, error)` sends an

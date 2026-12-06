@@ -146,6 +146,19 @@ type Credential struct {
 	Secret  *string   `json:"secret"`
 }
 
+// NativeAppInstance is a new native app instance, as returned by
+// CreateNativeAppInstanceWithCredential. Client is the response's "client"
+// document: a confidential client whose ParentClient is the template.
+// Credential is the response's "included.client_credential": Credential.Client
+// is the new client's ID and Credential.Secret its secret, which Auth returns
+// only in this response. Credential is nil if the response included none. The
+// fields are decoded from the response envelope; this struct is not itself the
+// wire shape.
+type NativeAppInstance struct {
+	Client     AuthClientInfo
+	Credential *Credential
+}
+
 // DependentScopeSpec describes a dependency of a scope.
 type DependentScopeSpec struct {
 	Scope                string `json:"scope"`
