@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/scttfrdmn/globus-go-sdk/v4/pkg/core"
 )
 
 // RefreshTokenAuthorizer automatically refreshes an access token using a
@@ -117,10 +115,7 @@ func (a *RefreshTokenAuthorizer) doRefresh(ctx context.Context) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return &core.APIError{
-			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("authorizer: token refresh returned HTTP %d", resp.StatusCode),
-		}
+		return tokenEndpointError(resp)
 	}
 
 	var result struct {

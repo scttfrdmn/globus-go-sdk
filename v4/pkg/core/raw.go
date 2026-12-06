@@ -81,7 +81,7 @@ type RawResponse struct {
 // A status from 200 to 399 is success, as in Python. Any other status returns
 // both the RawResponse and an *APIError built the same way DoRequest builds
 // one, so callers keep their error handling and can still read the raw body;
-// set AllowErrors to get a nil error instead. Unlike DoRequest, a retryable
+// set AllowErrors to get a nil error instead. As with DoRequest, a retryable
 // status (e.g. 503) that persists through the last attempt is returned as that
 // response rather than as an "attempts exhausted" *NetworkError. Transport and
 // authorizer failures return a *NetworkError, and an unreadable Body a
@@ -147,7 +147,7 @@ func (c *Client) DoRawRequest(ctx context.Context, rr *RawRequest) (*RawResponse
 		httpClient = &noFollow
 	}
 
-	resp, err := c.send(ctx, httpClient, req, maxRetries, true)
+	resp, err := c.send(ctx, httpClient, req, maxRetries)
 	if err != nil {
 		return nil, err
 	}

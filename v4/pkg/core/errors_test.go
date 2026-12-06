@@ -89,10 +89,35 @@ func TestNewAPIErrorNonJSONBody(t *testing.T) {
 	if apiErr.Message != body {
 		t.Errorf("Message = %q, want the raw body preserved", apiErr.Message)
 	}
+	if string(apiErr.RawBody) != body {
+		t.Errorf("RawBody = %q, want the raw body", apiErr.RawBody)
+	}
 	if apiErr.Details != nil {
 		t.Errorf("Details should be nil for a non-JSON body, got %#v", apiErr.Details)
 	}
 	if apiErr.StatusCode != http.StatusBadGateway {
 		t.Errorf("StatusCode = %d, want 502", apiErr.StatusCode)
+	}
+}
+
+// TestNewAPIErrorOAuth2ErrorCode verifies an OAuth2 error document (RFC 6749
+// section 5.2, as the token endpoint returns) sets Code from "error", and that
+// a Globus "code" takes precedence.
+func TestNewAPIErrorOAuth2ErrorCode(t *testing.T) {
+	tests := []struct {
+		name, body, want string
+	}{
+		{name: "OAuth2 error", body: `{"error":"invalid_grant"}`, want: "invalid_grant"},
+		{name: "code wins", body: `{"code":"Gone","error":"invalid_grant"}`, want: "Gone"},
+		{name: "sub-error code wins", body: `{"errors":[{"code":"Gone"}],"error":"invalid_grant"}`, want: "Gone"},
+		{name: "non-string error", body: `{"error":{"code":"x"}}`, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			apiErr := NewAPIError(mkResp(http.StatusBadRequest, tt.body), tt.body)
+			if apiErr.Code != tt.want {
+				t.Errorf("Code = %q, want %q", apiErr.Code, tt.want)
+			}
+		})
 	}
 }

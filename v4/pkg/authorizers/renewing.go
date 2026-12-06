@@ -5,8 +5,12 @@ package authorizers
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"sync"
 	"time"
+
+	"github.com/scttfrdmn/globus-go-sdk/v4/pkg/core"
 )
 
 // renewingAuthorizer is an unexported base for authorizers that automatically
@@ -53,4 +57,14 @@ func (r *renewingAuthorizer) getAuthorizationHeader(ctx context.Context) (string
 func (r *renewingAuthorizer) setToken(accessToken string, expiresAt time.Time) {
 	r.accessToken = accessToken
 	r.expiresAt = expiresAt
+}
+
+// tokenEndpointError returns the error for a token endpoint response that is
+// not 200 OK: a *core.APIError built from resp and its body the way
+// core.Client.DoRequest builds one, as Python's authorizers raise the
+// AuthAPIError of the failed token call. It reads and does not close
+// resp.Body.
+func tokenEndpointError(resp *http.Response) error {
+	body, _ := io.ReadAll(resp.Body)
+	return core.NewAPIError(resp, string(body))
 }

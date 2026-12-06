@@ -10,6 +10,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — API errors keep the response: raw body, last retry, token refresh (v4 module)
+
+`core.APIError` gains `RawBody []byte`, the response body exactly as the server
+sent it (Python's `binary_content`; `text` and `raw_json` are read from it).
+Every error built from a response sets it, for all services, including when the
+document has a `"message"` and `Message` holds only that, so a caller can
+re-print the server's document with its key order. `Code` falls back to an
+OAuth2 `"error"` member, e.g. `invalid_grant` from the token endpoint. A
+retryable status (429, 5xx) that persists through the last attempt now makes
+`DoRequest` (and `DoRequestURL`/`DoRequestNoAuth`) return that response's
+`*APIError`, with its status, code, request ID and body, as Python raises the
+API error from the last response, instead of an "attempts exhausted"
+`NetworkError`; a transport error on the last attempt is still a
+`NetworkError`. A failed refresh in `RefreshTokenAuthorizer` (and a failed
+grant in `ClientCredentialsAuthorizer`) returns the token endpoint's
+`*APIError`, with `HTTPResponse`, `Details`, `RawBody` and `RequestID`, as
+Python raises `AuthAPIError`; before, it had only the status and a generic
+message. Through a `core.Client` it arrives wrapped in the existing
+`get_auth_header` `NetworkError`, and `errors.As` finds it. The GCS
+`Downloader`'s errors also keep `RawBody`, `HTTPResponse` and `RequestID`. No
+type or signature changes. Closes #100.
+
 ### Fixed — CreateNativeAppInstance returns the new client's credential (v4 module)
 
 `auth.Client.CreateNativeAppInstance` decoded only `client` from the

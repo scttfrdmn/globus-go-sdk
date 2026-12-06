@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/scttfrdmn/globus-go-sdk/v4/pkg/core"
 )
 
 // ClientCredentialsAuthorizer obtains access tokens via the OAuth2 client
@@ -100,10 +98,7 @@ func (a *ClientCredentialsAuthorizer) doClientCredentials(ctx context.Context) e
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return &core.APIError{
-			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("authorizer: client credentials returned HTTP %d", resp.StatusCode),
-		}
+		return tokenEndpointError(resp)
 	}
 
 	var result struct {

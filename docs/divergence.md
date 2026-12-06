@@ -573,5 +573,24 @@ the client's authorizer. The differences:
   Python CLI's `globus api --allow-errors`. `NoRetry` is the per-request form of
   setting `retry_config.max_retries = 0` (`--no-retry`).
 - A retryable status that persists through the last attempt is returned as
-  that response, as upstream does. `DoRequest` still reports it as an "attempts
-  exhausted" `NetworkError`.
+  that response, as upstream does. `DoRequest` likewise returns that
+  response's `*APIError`.
+
+## Core: one `APIError` type; authorizer errors come wrapped
+
+- **Upstream:** each service raises its own `GlobusAPIError` subclass
+  (`AuthAPIError`, `TransferAPIError`, ...), which exposes the response as
+  `binary_content`, `text` and `raw_json`. A failed token refresh raises the
+  `AuthAPIError` of the token call straight out of `get_authorization_header`.
+- **Here:** every service returns `*core.APIError`. `RawBody` holds the
+  response body byte for byte (`binary_content`; `text` is `string(RawBody)`,
+  and `raw_json` is `RawBody` decoded, with its key order), `Details` the same
+  document decoded into a map, and `HTTPResponse` the response, whose request
+  URL tells the services apart. The refresh and client credentials authorizers
+  return the token endpoint's `*core.APIError`, but `core.Client` wraps any
+  authorizer error in a `*core.NetworkError` with Operation `get_auth_header`;
+  `errors.As` finds the `*core.APIError` through it. `Code` also falls back to
+  an OAuth2 `"error"` member (`invalid_grant`), where upstream's `code` stays
+  `None`.
+- **Why:** Go callers distinguish errors with `errors.As`, not a class
+  hierarchy; the wrapper keeps the existing `get_auth_header` contract.

@@ -98,6 +98,7 @@ func TestReadFile(t *testing.T) {
 
 	t.Run("server error returns APIError", func(t *testing.T) {
 		fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Globus-Request-ID", "dl-req")
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte("permission denied"))
 		}))
@@ -118,6 +119,10 @@ func TestReadFile(t *testing.T) {
 		apiErr, ok := err.(*core.APIError)
 		require.True(t, ok, "expected APIError, got %T", err)
 		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+		assert.Equal(t, "permission denied", string(apiErr.RawBody))
+		assert.Equal(t, "dl-req", apiErr.RequestID)
+		require.NotNil(t, apiErr.HTTPResponse)
+		assert.Equal(t, "/restricted.txt", apiErr.HTTPResponse.Request.URL.Path)
 	})
 
 	t.Run("Authorization header sent when token provided", func(t *testing.T) {
