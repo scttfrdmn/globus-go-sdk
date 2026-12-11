@@ -1703,6 +1703,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#core-401-refresh-and-retry-is-fixed-at-401" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Core: 401 refresh-and-retry is fixed at 401
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#app-expired-access-tokens-need-a-new-login-upstream-4110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        App: expired access tokens need a new login (upstream 4.11.0)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2297,6 +2319,40 @@ the client's authorizer. The differences:</p>
 <li><strong>Why:</strong> Go callers distinguish errors with <code>errors.As</code>, not a class
   hierarchy; the wrapper keeps the existing <code>get_auth_header</code> contract.</li>
 </ul>
+<h2 id="core-401-refresh-and-retry-is-fixed-at-401">Core: 401 refresh-and-retry is fixed at 401<a class="headerlink" href="#core-401-refresh-and-retry-is-fixed-at-401" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Upstream:</strong> the <code>check_expired_authorization</code> retry check runs once per
+  request. On a status in <code>RetryConfig.expired_authorization_status_codes</code>
+  (default <code>(401,)</code>) it calls the authorizer's <code>handle_missing_authorization()</code>
+  and retries if that returns <code>True</code>. The Authorization header is rebuilt on
+  every attempt.</li>
+<li><strong>Here:</strong> <code>core.Client</code> does the same for <code>DoRequest</code>, <code>DoRequestURL</code> and
+  <code>DoRawRequest</code>, once per request and within <code>MaxRetries</code> (so not with
+  <code>MaxRetries</code> 0 or <code>NoRetry</code>). The status is always 401; <code>RetryConfig</code> has no
+  <code>ExpiredAuthorizationStatusCodes</code>. The header is rebuilt only after
+  <code>HandleMissingAuthorization</code> returns true, and the retry waits the usual
+  <code>RetryConfig</code> backoff. <code>DoRequestNoAuth</code> and a client configured with a
+  static <code>AccessToken</code> (no <code>Authorizer</code>) never retry a 401.</li>
+<li><strong>Why:</strong> no Globus service uses another status for an expired token, and a
+  nil-means-default slice on an existing struct would make a <code>RetryConfig</code>
+  literal silently turn the retry off.</li>
+</ul>
+<h2 id="app-expired-access-tokens-need-a-new-login-upstream-4110">App: expired access tokens need a new login (upstream 4.11.0)<a class="headerlink" href="#app-expired-access-tokens-need-a-new-login-upstream-4110" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Upstream:</strong> a <code>UserApp</code> that does not request refresh tokens validates
+  stored tokens with <code>NotExpiredValidator</code>. An expired token raises
+  <code>ExpiredTokenError</code> from <code>get_authorizer</code>, and <code>login_required()</code> returns
+  <code>True</code>. 4.11.0 (#1463) fixed <code>AccessTokenAuthorizerFactory</code>, which cached an
+  authorizer and kept serving an expired token.</li>
+<li><strong>Here:</strong> <code>UserApp.GetAuthorizer</code> reads storage on every call, so there is no
+  cache to go stale. It returns an <code>*app.ExpiredTokenError</code> for a stored token
+  with no refresh token whose <code>ExpiresAt</code> has passed, and <code>LoginRequired()</code>
+  returns true for it. A token with a refresh token gets a
+  <code>RefreshTokenAuthorizer</code> whether or not <code>RequestRefreshTokens</code> is set. A zero
+  <code>ExpiresAt</code> means the expiry is unknown and is not treated as expired.</li>
+<li><strong>Why:</strong> Go picks the authorizer from what is stored rather than from the app
+  config, and token data written without an expiry should not force a login.</li>
+</ul>
 
 
 
@@ -2319,7 +2375,7 @@ the client's authorizer. The differences:</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 6, 2026 22:24:01 UTC">December 6, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 11, 2026 01:51:33 UTC">December 11, 2026</span>
   </span>
 
     
