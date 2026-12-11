@@ -13,9 +13,10 @@ import (
 
 func TestDefaultConnectorTable(t *testing.T) {
 	all := gcs.DefaultConnectorTable().Connectors()
-	require.Len(t, all, 14)
+	require.Len(t, all, 15)
 	assert.Equal(t, gcs.ConnectorActiveScale, all[0])
-	assert.Equal(t, gcs.ConnectorS3, all[13])
+	assert.Equal(t, gcs.ConnectorGfarm, all[6]) // added in upstream 4.11.0
+	assert.Equal(t, gcs.ConnectorS3, all[14])
 
 	seenNames := map[string]bool{}
 	seenIDs := map[string]bool{}
@@ -75,11 +76,11 @@ func TestConnectorTableExtend(t *testing.T) {
 
 	_, ok = ext.Lookup("POSIX")
 	assert.True(t, ok, "extended table keeps the built-in connectors")
-	assert.Len(t, ext.Connectors(), 15)
+	assert.Len(t, ext.Connectors(), 16)
 
 	_, ok = base.Lookup("Star Trek Transporter")
 	assert.False(t, ok, "Extend does not modify the receiver")
-	assert.Len(t, base.Connectors(), 14)
+	assert.Len(t, base.Connectors(), 15)
 
 	var empty gcs.ConnectorTable
 	_, ok = empty.Lookup("POSIX")

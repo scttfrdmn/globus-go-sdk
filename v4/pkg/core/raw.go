@@ -83,7 +83,9 @@ type RawResponse struct {
 // one, so callers keep their error handling and can still read the raw body;
 // set AllowErrors to get a nil error instead. As with DoRequest, a retryable
 // status (e.g. 503) that persists through the last attempt is returned as that
-// response rather than as an "attempts exhausted" *NetworkError. Transport and
+// response rather than as an "attempts exhausted" *NetworkError, and a 401
+// gets DoRequest's one refresh-and-retry through the Authorizer's
+// HandleMissingAuthorization unless NoRetry is set. Transport and
 // authorizer failures return a *NetworkError, and an unreadable Body a
 // *ValidationError, each with a nil RawResponse.
 func (c *Client) DoRawRequest(ctx context.Context, rr *RawRequest) (*RawResponse, error) {
@@ -147,7 +149,7 @@ func (c *Client) DoRawRequest(ctx context.Context, rr *RawRequest) (*RawResponse
 		httpClient = &noFollow
 	}
 
-	resp, err := c.send(ctx, httpClient, req, maxRetries)
+	resp, err := c.send(ctx, httpClient, req, maxRetries, true)
 	if err != nil {
 		return nil, err
 	}

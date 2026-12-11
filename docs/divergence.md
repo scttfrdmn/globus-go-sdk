@@ -594,3 +594,37 @@ the client's authorizer. The differences:
   `None`.
 - **Why:** Go callers distinguish errors with `errors.As`, not a class
   hierarchy; the wrapper keeps the existing `get_auth_header` contract.
+
+## Core: 401 refresh-and-retry is fixed at 401
+
+- **Upstream:** the `check_expired_authorization` retry check runs once per
+  request. On a status in `RetryConfig.expired_authorization_status_codes`
+  (default `(401,)`) it calls the authorizer's `handle_missing_authorization()`
+  and retries if that returns `True`. The Authorization header is rebuilt on
+  every attempt.
+- **Here:** `core.Client` does the same for `DoRequest`, `DoRequestURL` and
+  `DoRawRequest`, once per request and within `MaxRetries` (so not with
+  `MaxRetries` 0 or `NoRetry`). The status is always 401; `RetryConfig` has no
+  `ExpiredAuthorizationStatusCodes`. The header is rebuilt only after
+  `HandleMissingAuthorization` returns true, and the retry waits the usual
+  `RetryConfig` backoff. `DoRequestNoAuth` and a client configured with a
+  static `AccessToken` (no `Authorizer`) never retry a 401.
+- **Why:** no Globus service uses another status for an expired token, and a
+  nil-means-default slice on an existing struct would make a `RetryConfig`
+  literal silently turn the retry off.
+
+## App: expired access tokens need a new login (upstream 4.11.0)
+
+- **Upstream:** a `UserApp` that does not request refresh tokens validates
+  stored tokens with `NotExpiredValidator`. An expired token raises
+  `ExpiredTokenError` from `get_authorizer`, and `login_required()` returns
+  `True`. 4.11.0 (#1463) fixed `AccessTokenAuthorizerFactory`, which cached an
+  authorizer and kept serving an expired token.
+- **Here:** `UserApp.GetAuthorizer` reads storage on every call, so there is no
+  cache to go stale. It returns an `*app.ExpiredTokenError` for a stored token
+  with no refresh token whose `ExpiresAt` has passed, and `LoginRequired()`
+  returns true for it. A token with a refresh token gets a
+  `RefreshTokenAuthorizer` whether or not `RequestRefreshTokens` is set. A zero
+  `ExpiresAt` means the expiry is unknown and is not treated as expired.
+- **Why:** Go picks the authorizer from what is stored rather than from the app
+  config, and token data written without an expiry should not force a login.

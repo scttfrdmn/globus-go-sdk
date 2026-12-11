@@ -380,3 +380,67 @@ func TestUserApp_LogoutSweep_RevokesEveryStoredToken(t *testing.T) {
 	require.NoError(t, a.LogoutWithOptions(context.Background(), &app.LogoutOptions{Sweep: true}))
 	assert.ElementsMatch(t, []string{"at1", "rt1", "at2"}, rs.tokens())
 }
+
+// expiredTokenData is token data whose access token expired an hour ago.
+func expiredTokenData(rs, at, rt string) *tokenstorage.TokenData {
+	td := tokenData(rs, at, rt)
+	td.ExpiresAt = time.Now().Add(-time.Hour)
+	return td
+}
+
+func TestUserApp_ExpiredAccessTokenWithoutRefresh(t *testing.T) {
+	ctx := context.Background()
+	storage := tokenstorage.NewMemoryTokenStorage()
+	require.NoError(t, storage.Store(expiredTokenData("transfer.api.globus.org", "at", "")))
+
+	a, err := app.NewUserApp("client-id", "", &app.AppConfig{TokenStorage: storage})
+	require.NoError(t, err)
+	a.AddScopeRequirements("transfer.api.globus.org", "transfer:all")
+
+	assert.True(t, a.LoginRequired(), "an expired, unrefreshable token needs a login")
+
+	_, err = a.GetAuthorizer(ctx, "transfer.api.globus.org")
+	var expired *app.ExpiredTokenError
+	require.ErrorAs(t, err, &expired)
+	assert.Equal(t, "transfer.api.globus.org", expired.ResourceServer)
+
+	// A new login replaces the token, and the next GetAuthorizer uses it.
+	require.NoError(t, storage.Store(tokenData("transfer.api.globus.org", "at-new", "")))
+	assert.False(t, a.LoginRequired())
+	auth, err := a.GetAuthorizer(ctx, "transfer.api.globus.org")
+	require.NoError(t, err)
+	header, err := auth.GetAuthorizationHeader(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer at-new", header)
+}
+
+func TestUserApp_ExpiredAccessTokenWithRefresh(t *testing.T) {
+	ctx := context.Background()
+	storage := tokenstorage.NewMemoryTokenStorage()
+	require.NoError(t, storage.Store(expiredTokenData("transfer.api.globus.org", "at", "rt")))
+
+	a, err := app.NewUserApp("client-id", "", &app.AppConfig{TokenStorage: storage})
+	require.NoError(t, err)
+	a.AddScopeRequirements("transfer.api.globus.org", "transfer:all")
+
+	assert.False(t, a.LoginRequired(), "a refresh token can renew the expired access token")
+	auth, err := a.GetAuthorizer(ctx, "transfer.api.globus.org")
+	require.NoError(t, err)
+	assert.NotNil(t, auth)
+}
+
+func TestUserApp_UnknownExpiryNotTreatedAsExpired(t *testing.T) {
+	ctx := context.Background()
+	storage := tokenstorage.NewMemoryTokenStorage()
+	td := tokenData("transfer.api.globus.org", "at", "")
+	td.ExpiresAt = time.Time{}
+	require.NoError(t, storage.Store(td))
+
+	a, err := app.NewUserApp("client-id", "", &app.AppConfig{TokenStorage: storage})
+	require.NoError(t, err)
+	a.AddScopeRequirements("transfer.api.globus.org", "transfer:all")
+
+	assert.False(t, a.LoginRequired())
+	_, err = a.GetAuthorizer(ctx, "transfer.api.globus.org")
+	assert.NoError(t, err)
+}

@@ -10,6 +10,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — upstream 4.11.0 parity (v4 module)
+
+Ports Python globus-sdk 4.11.0 (#102). The GCS `DefaultConnectorTable` gains
+`gcs.ConnectorGfarm` (`2aba8e4c-38ae-4658-a090-6278bba95a29`), between Dropbox
+and Google Cloud Storage as upstream lists it. `groups.Member` gains
+`StatusReason`, `InviteEmailAddress`, `InviteTime`, `Updated` and
+`MembershipFields`, the fields in upstream's new accept/decline batch
+membership fixtures. Before, they were dropped. `UserApp.GetAuthorizer` now
+returns an `*app.ExpiredTokenError` when the stored access token has expired
+and there is no refresh token, and `LoginRequired()` returns true for it, as
+upstream's `ExpiredTokenError` does (#1463). Before, it returned an authorizer
+for the expired token, so every request got a 401. A zero `ExpiresAt` is
+treated as unknown, not expired. `core.Version` is `4.11.0`.
+
+The rest of 4.11.0 is Python-only. Its security fix, which stops using
+`orjson`, has no Go counterpart. Token files are already written `0600` with no
+umask change, `core.Client` uses no cookie jar, and the v4 login flow has no
+local server to time out.
+
+### Fixed — a 401 refreshes the token and retries (v4 module)
+
+`core.Client` never called `Authorizer.HandleMissingAuthorization`, so an
+access token that expired or was revoked before its recorded expiry failed the
+request even when a `RefreshTokenAuthorizer` or `ClientCredentialsAuthorizer`
+could get a new one. Now a 401 from `DoRequest`, `DoRequestURL` or
+`DoRawRequest` calls it once per request. If it returns true, the request is
+resent with the new Authorization header and body, as Python's
+`check_expired_authorization` retry check does. The retry counts against
+`RetryConfig.MaxRetries`, so `MaxRetries` 0 or `RawRequest.NoRetry` turns it
+off. `DoRequestNoAuth` and a static `AccessToken` never retry. Closes #94.
+
 ### Fixed — API errors keep the response: raw body, last retry, token refresh (v4 module)
 
 `core.APIError` gains `RawBody []byte`, the response body exactly as the server

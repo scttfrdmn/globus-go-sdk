@@ -57,6 +57,12 @@ func NewClient(config *Config) (*Client, error) {
 // Python. A transport failure on the last attempt returns a *NetworkError, and
 // an authorizer failure a *NetworkError with Operation "get_auth_header" that
 // wraps the authorizer's error.
+//
+// A 401 response gives the Authorizer one chance to fix its credential through
+// HandleMissingAuthorization (a RefreshTokenAuthorizer or
+// ClientCredentialsAuthorizer gets a new access token); if it does, the request
+// is retried with the new Authorization header, as Python's
+// check_expired_authorization retry check does.
 func (c *Client) DoRequest(ctx context.Context, method, endpoint string, query url.Values, body interface{}, result interface{}) error {
 	return c.DoRequestURL(ctx, method, c.buildURL(endpoint, query), body, result)
 }
@@ -122,7 +128,7 @@ func (c *Client) doRequestURL(ctx context.Context, method, reqURL string, body i
 	req.Header.Set("Accept", "application/json")
 
 	// Perform request with retry logic
-	resp, err := c.doWithRetry(ctx, req)
+	resp, err := c.doWithRetry(ctx, req, !skipAuth)
 	if err != nil {
 		return err
 	}
@@ -177,8 +183,9 @@ func (c *Client) setAuthorization(ctx context.Context, req *http.Request) error 
 // doWithRetry performs an HTTP request with the client's HTTP client and retry
 // policy. A retryable status that persists through the last attempt is returned
 // as that response, so the caller reports it as an *APIError, as Python does.
-func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return c.send(ctx, c.config.HTTPClient, req, c.config.RetryConfig.MaxRetries)
+// authed reports whether req carries the client's authorization.
+func (c *Client) doWithRetry(ctx context.Context, req *http.Request, authed bool) (*http.Response, error) {
+	return c.send(ctx, c.config.HTTPClient, req, c.config.RetryConfig.MaxRetries, authed)
 }
 
 // send performs req with httpClient, retrying up to maxRetries times on
@@ -187,9 +194,18 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 // since the previous attempt consumed it. As in Python's RequestsTransport, the
 // final attempt's response is returned whatever its status; only a transport
 // error on the final attempt becomes an "attempts exhausted" NetworkError.
-func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Request, maxRetries int) (*http.Response, error) {
+//
+// When authed is true and a response is 401 Unauthorized, send calls the
+// Authorizer's HandleMissingAuthorization once per request, as Python's
+// check_expired_authorization does. If it returns true (e.g. a
+// RefreshTokenAuthorizer got a new access token), the Authorization header is
+// set again and the request is retried. That retry counts against maxRetries,
+// so it never happens on the last attempt or with maxRetries 0. A static
+// AccessToken (no Authorizer) is never retried.
+func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Request, maxRetries int, authed bool) (*http.Response, error) {
 	retryConfig := c.config.RetryConfig
 	var lastErr error
+	authRetried := false
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		// Check context before making request
@@ -225,6 +241,17 @@ func (c *Client) send(ctx context.Context, httpClient *http.Client, req *http.Re
 				if resp.StatusCode == code {
 					shouldRetry = true
 					break
+				}
+			}
+			if !shouldRetry && attempt < maxRetries && !authRetried && authed &&
+				resp.StatusCode == http.StatusUnauthorized && c.config.Authorizer != nil {
+				authRetried = true
+				if c.config.Authorizer.HandleMissingAuthorization(ctx) {
+					if err := c.setAuthorization(ctx, req); err != nil {
+						resp.Body.Close()
+						return nil, err
+					}
+					shouldRetry = true
 				}
 			}
 			if !shouldRetry || attempt == maxRetries {

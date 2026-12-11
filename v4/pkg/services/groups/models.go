@@ -138,6 +138,18 @@ type Member struct {
 	Organization   string    `json:"organization,omitempty"`
 	JoinedDate     time.Time `json:"joined_date,omitempty"`
 	LastUpdateDate time.Time `json:"last_update_date,omitempty"`
+
+	// StatusReason is the reason given for the membership's status, if any.
+	StatusReason string `json:"status_reason,omitempty"`
+	// InviteEmailAddress is the address an invitation was sent to.
+	InviteEmailAddress string `json:"invite_email_address,omitempty"`
+	// InviteTime is when the member was invited; zero if never invited.
+	InviteTime time.Time `json:"invite_time,omitempty"`
+	// Updated is when the membership last changed.
+	Updated time.Time `json:"updated,omitempty"`
+	// MembershipFields holds the custom fields the group's policy requires
+	// of members, keyed by field name.
+	MembershipFields map[string]interface{} `json:"membership_fields,omitempty"`
 }
 
 // Group role constants. Role is a string attribute on a membership.
