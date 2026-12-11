@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -81,6 +82,44 @@ const (
 }`
 )
 
+// Accept and decline responses from upstream globus-sdk-python 4.11.0
+// src/globus_sdk/testing/data/groups/batch_membership_action.py, with the
+// generated group and identity IDs replaced by fixed ones.
+const (
+	acceptInviteFixture = `{
+  "accept": [
+    {
+      "group_id": "d3974728-6458-11e4-b72d-123139141556",
+      "identity_id": "ae332d86-d274-11e5-b885-b31714a110e9",
+      "username": "claptrap@globus.org",
+      "role": "member",
+      "status": "active",
+      "status_reason": null,
+      "invite_email_address": "claptrap@globus.org",
+      "invite_time": "2025-01-14T18:31:12.000000+00:00",
+      "updated": "2025-01-15T09:02:47.000000+00:00",
+      "membership_fields": {}
+    }
+  ]
+}`
+	declineInviteFixture = `{
+  "decline": [
+    {
+      "group_id": "d3974728-6458-11e4-b72d-123139141556",
+      "identity_id": "ae332d86-d274-11e5-b885-b31714a110e9",
+      "username": "claptrap@globus.org",
+      "role": "member",
+      "status": "declined",
+      "status_reason": null,
+      "invite_email_address": "claptrap@globus.org",
+      "invite_time": "2025-01-14T18:31:12.000000+00:00",
+      "updated": "2025-01-15T09:02:47.000000+00:00",
+      "membership_fields": {}
+    }
+  ]
+}`
+)
+
 // batchClient returns a client whose POST /v2/groups/{id} serves doc.
 func batchClient(t *testing.T, doc string) *groups.Client {
 	t.Helper()
@@ -127,6 +166,33 @@ func TestBatchMembershipAction_Results(t *testing.T) {
 		require.Len(t, res.Results("approve"), 1)
 		assert.Equal(t, "active", res.Approve[0].Status)
 		assert.Empty(t, res.Add)
+	})
+
+	t.Run("accept and decline invite", func(t *testing.T) {
+		invited := []groups.MemberID{{IdentityID: "ae332d86-d274-11e5-b885-b31714a110e9"}}
+		for _, tc := range []struct {
+			action, doc, status string
+			actions             *groups.BatchMembershipActions
+		}{
+			{"accept", acceptInviteFixture, "active", &groups.BatchMembershipActions{Accept: invited}},
+			{"decline", declineInviteFixture, "declined", &groups.BatchMembershipActions{Decline: invited}},
+		} {
+			c := batchClient(t, tc.doc)
+			res, err := c.BatchMembershipAction(context.Background(), groupID, tc.actions)
+			require.NoError(t, err)
+			require.NoError(t, res.Err())
+			got := res.Results(tc.action)
+			require.Len(t, got, 1, tc.action)
+			m := got[0]
+			assert.Equal(t, tc.status, m.Status)
+			assert.Equal(t, groups.RoleMember, m.Role)
+			assert.Empty(t, m.StatusReason)
+			assert.Equal(t, "claptrap@globus.org", m.InviteEmailAddress)
+			assert.Equal(t, time.Date(2025, 1, 14, 18, 31, 12, 0, time.UTC), m.InviteTime.UTC())
+			assert.Equal(t, time.Date(2025, 1, 15, 9, 2, 47, 0, time.UTC), m.Updated.UTC())
+			assert.NotNil(t, m.MembershipFields)
+			assert.Empty(t, m.MembershipFields)
+		}
 	})
 
 	t.Run("rejected action is HTTP 200 with errors", func(t *testing.T) {

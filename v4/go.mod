@@ -2,7 +2,7 @@ module github.com/scttfrdmn/globus-go-sdk/v4
 
 go 1.22
 
-// Version: 4.10.0-0 - Feature parity with Python globus-sdk v4.10.0 (see .github/upstream-versions.json)
+// Version: 4.11.0-0 - Feature parity with Python globus-sdk v4.11.0 (see .github/upstream-versions.json)
 
 require github.com/stretchr/testify v1.12.1
 

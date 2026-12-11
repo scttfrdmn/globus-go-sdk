@@ -15,7 +15,7 @@ type Connector struct {
 	ConnectorID string
 }
 
-// The connectors known to globus-sdk-python 4.10.0's ConnectorTable.
+// The connectors known to globus-sdk-python 4.11.0's ConnectorTable.
 var (
 	ConnectorActiveScale        = Connector{Name: "ActiveScale", ConnectorID: "7251f6c8-93c9-11eb-95ba-12704e0d6a4d"}
 	ConnectorAzureBlob          = Connector{Name: "Azure Blob", ConnectorID: "9436da0c-a444-11eb-af93-12704e0d6a4d"}
@@ -23,6 +23,7 @@ var (
 	ConnectorBox                = Connector{Name: "Box", ConnectorID: "7c100eae-40fe-11e9-95a3-9cb6d0d9fd63"}
 	ConnectorCeph               = Connector{Name: "Ceph", ConnectorID: "1b6374b0-f6a4-4cf7-a26f-f262d9c6ca72"}
 	ConnectorDropbox            = Connector{Name: "Dropbox", ConnectorID: "49b00fd6-63f1-48ae-b27f-d8af4589f876"}
+	ConnectorGfarm              = Connector{Name: "Gfarm", ConnectorID: "2aba8e4c-38ae-4658-a090-6278bba95a29"}
 	ConnectorGoogleCloudStorage = Connector{Name: "Google Cloud Storage", ConnectorID: "56366b96-ac98-11e9-abac-9cb6d0d9fd63"}
 	ConnectorGoogleDrive        = Connector{Name: "Google Drive", ConnectorID: "976cf0cf-78c3-4aab-82d2-7c16adbcc281"}
 	ConnectorHPSS               = Connector{Name: "HPSS", ConnectorID: "fb656a17-0f69-4e59-95ff-d0a62ca7bdf5"}
@@ -42,6 +43,7 @@ func defaultConnectors() []Connector {
 		ConnectorBox,
 		ConnectorCeph,
 		ConnectorDropbox,
+		ConnectorGfarm,
 		ConnectorGoogleCloudStorage,
 		ConnectorGoogleDrive,
 		ConnectorHPSS,
