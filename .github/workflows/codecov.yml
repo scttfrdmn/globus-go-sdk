@@ -113,6 +113,6 @@ jobs:
       - name: Post coverage comment
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@v4
         with:
           path: coverage-summary.md
